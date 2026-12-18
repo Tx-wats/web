@@ -16,7 +16,9 @@ import {
   syncSaveContract,
   getSyncStatuses,
   onSyncStatusesChange,
+  resolveSyncConflict,
   type SyncStatus,
+  type SyncConflict,
 } from '@/lib/contractSync'
 import {
   saveContractPrefs,
@@ -121,6 +123,11 @@ export default function ContractsClient() {
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [conflictToCompare, setConflictToCompare] =
+    useState<SyncConflict | null>(null)
+  const [resolvingConflictId, setResolvingConflictId] = useState<
+    string | null
+  >(null)
 
   const doRefresh = useCallback(async () => {
     setRefreshing(true)
@@ -339,6 +346,45 @@ export default function ContractsClient() {
     setSelectedIds(filtered.map((c) => c.id))
   }
 
+  const conflicts = useMemo(() => {
+    return Object.values(syncStatuses).filter(
+      (status): status is SyncStatus & { conflict: SyncConflict } =>
+        status.state === 'conflict' && Boolean(status.conflict)
+    )
+  }, [syncStatuses])
+
+  const handleResolveConflict = async (
+    contractId: string,
+    resolution: 'keep-local' | 'take-server'
+  ) => {
+    setResolvingConflictId(contractId)
+    try {
+      const result = await resolveSyncConflict(contractId, resolution)
+      if (!result.ok) {
+        showToast(
+          result.error ?? 'Could not resolve the conflict',
+          'error'
+        )
+        return
+      }
+      if (resolution === 'take-server') {
+        const refreshed = await refreshContracts()
+        setAllContracts(refreshed.contracts)
+        showToast('Took the server version', 'success')
+      } else {
+        showToast('Kept your version', 'success')
+      }
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : 'Could not resolve the conflict',
+        'error'
+      )
+    } finally {
+      setResolvingConflictId(null)
+      setConflictToCompare(null)
+    }
+  }
+
   const handleDeleteSelected = async () => {
     setConfirmOpen(false)
     setSelectionMode(false)
@@ -349,6 +395,12 @@ export default function ContractsClient() {
     // Optimistic local UI removal
     setAllContracts((prev) =>
       prev.filter((contract) => !idsToDelete.includes(contract.id))
+    )
+
+    // Wait for any in-flight create/save to settle before deleting so the
+    // server cannot process the delete ahead of a still-running create.
+    await Promise.allSettled(
+      idsToDelete.map((id) => syncSaveContract.waitForPending?.(id))
     )
 
     const results = await Promise.allSettled(
@@ -460,6 +512,153 @@ export default function ContractsClient() {
           )}
         </div>
       </div>
+
+      {conflicts.length > 0 && (
+        <div
+          role="alert"
+          className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <svg
+              className="w-4 h-4 flex-shrink-0 text-amber-400"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+              />
+            </svg>
+            <span>
+              {conflicts.length} contract
+              {conflicts.length === 1 ? '' : 's'} changed on another device
+            </span>
+          </div>
+          <ul className="space-y-2">
+            {conflicts.map((status) => {
+              const conflict = status.conflict
+              const busy = resolvingConflictId === status.contractId
+              return (
+                <li
+                  key={status.contractId}
+                  className="flex flex-col gap-2 rounded-md border border-amber-500/20 bg-zinc-900/60 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-zinc-100">
+                      {conflict.local.label || conflict.local.contract_id}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Your version and the server version differ.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleResolveConflict(
+                          status.contractId,
+                          'keep-local'
+                        )
+                      }
+                      className="rounded bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      Keep mine
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleResolveConflict(
+                          status.contractId,
+                          'take-server'
+                        )
+                      }
+                      className="rounded bg-zinc-800 px-2.5 py-1 text-xs font-semibold text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
+                    >
+                      Take server&apos;s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConflictToCompare(conflict)}
+                      className="rounded bg-zinc-800 px-2.5 py-1 text-xs font-semibold text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
+                    >
+                      Compare
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+
+      {conflictToCompare && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-3xl rounded-xl border border-zinc-800 bg-zinc-900 p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-zinc-100">
+              Compare versions
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-400">
+                  Your version
+                </h3>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs text-zinc-300">
+                  {JSON.stringify(conflictToCompare.local, null, 2)}
+                </pre>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-400">
+                  Server version
+                </h3>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs text-zinc-300">
+                  {JSON.stringify(conflictToCompare.server, null, 2)}
+                </pre>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConflictToCompare(null)}
+                className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={resolvingConflictId === conflictToCompare.contractId}
+                onClick={() =>
+                  void handleResolveConflict(
+                    conflictToCompare.contractId,
+                    'keep-local'
+                  )
+                }
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                Keep mine
+              </button>
+              <button
+                type="button"
+                disabled={resolvingConflictId === conflictToCompare.contractId}
+                onClick={() =>
+                  void handleResolveConflict(
+                    conflictToCompare.contractId,
+                    'take-server'
+                  )
+                }
+                className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
+              >
+                Take server&apos;s
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {refreshError && !bannerDismissed && (
         <div

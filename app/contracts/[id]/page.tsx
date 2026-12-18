@@ -1,17 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule, WebhookFormat, isRuleEnabled } from '@/types'
 import { WEBHOOK_FORMAT_LABELS, suggestWebhookFormat } from '@/lib/webhookFormat'
 import WebhookFormatField from '@/components/WebhookFormatField'
 import {
-  WatchedContract,
-  AlertPayload,
-  AlertRule,
-  isRuleEnabled,
-} from '@/types'
-import { syncSaveContract, syncDeleteContract } from '@/lib/contractSync'
+  syncSaveContract,
+  syncDeleteContract,
+  isConflictError,
+} from '@/lib/contractSync'
 import {
   getContract,
   getAlerts,
@@ -80,6 +78,15 @@ export default function ContractDetailPage({
   const [editedRules, setEditedRules] = useState<AlertRule[]>([])
   const [rulesError, setRulesError] = useState<string | null>(null)
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
+  const [conflict, setConflict] = useState<{
+    local: WatchedContract
+    server: WatchedContract
+    source: 'rules' | 'metadata' | 'toggle'
+  } | null>(null)
+  const [showConflictCompare, setShowConflictCompare] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  // Tracks in-flight saves so a delete can wait for them to settle first.
+  const inFlightSaves = useRef<Set<Promise<unknown>>>(new Set())
 
   // Metadata editing state
   const [showEditMetadata, setShowEditMetadata] = useState(false)
@@ -171,18 +178,87 @@ export default function ContractDetailPage({
     }
   }, [contract])
 
-  /** Saves locally and syncs; returns false when local storage failed. */
-  async function persist(updated: WatchedContract): Promise<boolean> {
-    const result = await syncSaveContract(updated, false)
+  /**
+   * Saves locally and syncs. Returns false when local storage failed or the
+   * server reported a conflicting edit (409/412), in which case the caller
+   * should surface the conflict dialog instead of overwriting.
+   */
+  async function persist(
+    updated: WatchedContract,
+    source: 'rules' | 'metadata' | 'toggle' = 'toggle'
+  ): Promise<boolean> {
+    const run = syncSaveContract(updated, false)
+    inFlightSaves.current.add(run)
+    let result
+    try {
+      result = await run
+    } finally {
+      inFlightSaves.current.delete(run)
+    }
     if (!result.localSaved) return false
+    if (isConflictError(result)) {
+      const server = (result as { server?: WatchedContract }).server
+      if (server) {
+        setConflict({ local: updated, server, source })
+        return false
+      }
+    }
     if (!result.ok) showToast(result.error || 'API Sync Error', 'error')
     return true
   }
 
-  function handleDelete() {
-    trackEvent('contract_deleted', { contractId: params.id })
-    void syncDeleteContract(params.id)
-    router.push('/contracts')
+  /** Resolves a conflict by keeping the local version and forcing the save. */
+  async function resolveKeepMine() {
+    if (!conflict) return
+    const { local } = conflict
+    setConflict(null)
+    setShowConflictCompare(false)
+    const run = syncSaveContract(local, true)
+    inFlightSaves.current.add(run)
+    try {
+      const result = await run
+      if (!result.localSaved) {
+        showToast('Could not save: browser storage is full', 'error')
+        return
+      }
+      if (!result.ok) {
+        showToast(result.error || 'API Sync Error', 'error')
+        return
+      }
+      setContract(local)
+      setShowEditRules(false)
+      setShowEditMetadata(false)
+    } finally {
+      inFlightSaves.current.delete(run)
+    }
+  }
+
+  /** Resolves a conflict by discarding local edits and taking the server copy. */
+  function resolveTakeServer() {
+    if (!conflict) return
+    const { server } = conflict
+    setConflict(null)
+    setShowConflictCompare(false)
+    setContract(server)
+    setShowEditRules(false)
+    setShowEditMetadata(false)
+    showToast('Loaded the latest version from the server', 'info')
+  }
+
+  async function handleDelete() {
+    if (deleting) return
+    setDeleting(true)
+    try {
+      // Wait for any running create/save so the delete is not processed first.
+      if (inFlightSaves.current.size > 0) {
+        await Promise.allSettled(Array.from(inFlightSaves.current))
+      }
+      trackEvent('contract_deleted', { contractId: params.id })
+      await syncDeleteContract(params.id)
+      router.push('/contracts')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   function handleDuplicate() {
@@ -218,10 +294,12 @@ export default function ContractDetailPage({
       return
     }
     const updated = { ...contract!, rules: editedRules, updated_at: Date.now() }
-    if (!(await persist(updated))) {
-      setRulesError(
-        'Could not save: browser storage is full or conflict occurred'
-      )
+    if (!(await persist(updated, 'rules'))) {
+      if (!conflict) {
+        setRulesError(
+          'Could not save: browser storage is full or conflict occurred'
+        )
+      }
       return
     }
     setContract(updated)
@@ -237,7 +315,7 @@ export default function ContractDetailPage({
       i === index ? { ...r, enabled: !isRuleEnabled(r) } : r
     )
     const updated = { ...contract!, rules, updated_at: Date.now() }
-    if (await persist(updated)) setContract(updated)
+    if (await persist(updated, 'toggle')) setContract(updated)
   }
 
   async function toggleContractPause() {
@@ -247,7 +325,7 @@ export default function ContractDetailPage({
       enabled: !isEnabled,
       updated_at: Date.now(),
     }
-    if (!(await persist(updated))) return
+    if (!(await persist(updated, 'toggle'))) return
     setContract(updated)
     trackEvent(updated.enabled ? 'contract_resumed' : 'contract_paused', {
       contractId: params.id,
@@ -365,10 +443,12 @@ export default function ContractDetailPage({
       updated_at: Date.now(),
     }
 
-    if (!(await persist(updated))) {
-      setMetadataError(
-        'Could not save: browser storage is full or conflict occurred'
-      )
+    if (!(await persist(updated, 'metadata'))) {
+      if (!conflict) {
+        setMetadataError(
+          'Could not save: browser storage is full or conflict occurred'
+        )
+      }
       return
     }
 
@@ -761,6 +841,69 @@ export default function ContractDetailPage({
         </div>
       </Modal>
 
+      {/* Conflict Resolution Modal */}
+      <Modal
+        open={conflict !== null}
+        onClose={() => {
+          setConflict(null)
+          setShowConflictCompare(false)
+        }}
+        title="This contract was changed elsewhere"
+      >
+        {conflict && (
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-400">
+              Another device saved a newer version of this contract while you
+              were editing. Choose which version to keep.
+            </p>
+            {showConflictCompare && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg border border-zinc-700 bg-zinc-950 p-3 space-y-1">
+                  <p className="font-semibold text-zinc-300">Your version</p>
+                  <p className="text-zinc-400">Label: {conflict.local.label}</p>
+                  <p className="text-zinc-400">
+                    Rules: {conflict.local.rules.length}
+                  </p>
+                  <p className="text-zinc-400">
+                    Enabled: {conflict.local.enabled === false ? 'No' : 'Yes'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-zinc-700 bg-zinc-950 p-3 space-y-1">
+                  <p className="font-semibold text-zinc-300">Server version</p>
+                  <p className="text-zinc-400">Label: {conflict.server.label}</p>
+                  <p className="text-zinc-400">
+                    Rules: {conflict.server.rules.length}
+                  </p>
+                  <p className="text-zinc-400">
+                    Enabled: {conflict.server.enabled === false ? 'No' : 'Yes'}
+                  </p>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                onClick={() => setShowConflictCompare((v) => !v)}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+              >
+                {showConflictCompare ? 'Hide comparison' : 'Compare both'}
+              </button>
+              <button
+                onClick={resolveTakeServer}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+              >
+                Take server version
+              </button>
+              <button
+                onClick={resolveKeepMine}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+              >
+                Keep my version
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Unsaved Changes Modal */}
       <Modal
         open={showUnsavedWarning}
@@ -810,9 +953,10 @@ export default function ContractDetailPage({
             </button>
             <button
               onClick={handleDelete}
-              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
+              disabled={deleting}
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors disabled:opacity-50"
             >
-              Delete
+              {deleting ? 'Deleting…' : 'Delete'}
             </button>
           </div>
         </div>

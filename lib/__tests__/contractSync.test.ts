@@ -105,6 +105,190 @@ describe('contractSync', () => {
     expect((fetch as any).mock.calls.at(-1)[1].method).toBe('DELETE')
   })
 
+  describe('conflict detection on update (#652)', () => {
+    const serverCopy = { ...c('a'), label: 'server', updated_at: 200 }
+
+    it('sends If-Match with the base updated_at on update', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockClear()
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      const headers = (fetch as any).mock.calls[0][1].headers
+      expect(headers['If-Match']).toBe('"100"')
+    })
+
+    it('records a conflict state on 409 and keeps the local copy', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 409, text: async () => 'conflict',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      expect(getSyncStatuses().a.state).toBe('conflict')
+      expect(getContracts()[0].label).toBe('mine')
+    })
+
+    it('records a conflict state on 412', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 412, text: async () => 'precondition failed',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      expect(getSyncStatuses().a.state).toBe('conflict')
+    })
+
+    it('resolves a conflict by keeping the local version', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 409, text: async () => 'conflict',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await resolveConflict('a', 'mine')
+      expect(getContracts()[0].label).toBe('mine')
+      expect(getSyncStatuses().a.state).toBe('synced')
+    })
+
+    it('resolves a conflict by taking the server version', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 409, text: async () => 'conflict',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      await resolveConflict('a', 'server')
+      expect(getContracts()[0].label).toBe('server')
+      expect(getContracts()[0].updated_at).toBe(200)
+      expect(getSyncStatuses().a.state).toBe('synced')
+    })
+
+    it('exposes both versions for comparison', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 409, text: async () => 'conflict',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract({ ...c('a'), label: 'mine', updated_at: 100 }, false)
+      const status = getSyncStatuses().a
+      expect(status.local?.label).toBe('mine')
+      expect(status.server?.label).toBe('server')
+    })
+  })
+
+  describe('delete during a slow create (#653)', () => {
+    it('waits for a running create before sending DELETE', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      let releaseCreate!: (v: any) => void
+      const createPromise = new Promise((r) => { releaseCreate = r })
+      ;(fetch as any).mockImplementationOnce(() => createPromise)
+      const save = syncSaveContract(c('a'), true)
+      const del = syncDeleteContract('a')
+      expect((fetch as any).mock.calls).toHaveLength(1)
+      releaseCreate({ ok: true, json: async () => ({}) })
+      await Promise.all([save, del])
+      const methods = (fetch as any).mock.calls.map((x: any) => x[1].method)
+      expect(methods).toEqual(['POST', 'DELETE'])
+      expect(getContracts()).toHaveLength(0)
+    })
+
+    it('does not queue a retry when a slow create fails after local delete', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      let releaseCreate!: (v: any) => void
+      const createPromise = new Promise((r) => { releaseCreate = r })
+      ;(fetch as any).mockImplementationOnce(() => createPromise)
+      const save = syncSaveContract(c('a'), true)
+      const del = syncDeleteContract('a')
+      releaseCreate({ ok: false, status: 500, text: async () => 'boom' })
+      await Promise.all([save, del])
+      expect(getContracts()).toHaveLength(0)
+      expect(getSyncStatuses().a).toBeUndefined()
+    })
+  })
+
+  describe('idempotent create (#654)', () => {
+    it('sends a stable Idempotency-Key across retries', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockRejectedValueOnce(new Error('timeout'))
+      ;(fetch as any).mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      await syncSaveContract(c('a'), true)
+      const keys = (fetch as any).mock.calls.map((x: any) => x[1].headers['Idempotency-Key'])
+      expect(keys[0]).toBeTruthy()
+      expect(keys[0]).toBe(keys[1])
+    })
+
+    it('treats already-exists conflict as success and stores the server copy', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      const serverCopy = { ...c('a'), label: 'server', updated_at: 999 }
+      ;(fetch as any).mockRejectedValueOnce(new Error('timeout'))
+      ;(fetch as any).mockResolvedValueOnce({
+        ok: false, status: 409, text: async () => 'already exists',
+        json: async () => serverCopy,
+      })
+      await syncSaveContract(c('a'), true)
+      expect(getSyncStatuses().a.state).toBe('synced')
+      expect(getContracts()[0].label).toBe('server')
+      expect(getContracts()[0].updated_at).toBe(999)
+    })
+  })
+
+  describe('retry policy by status group (#655)', () => {
+    it('fails fast on 400 with the server message', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 400, text: async () => 'invalid rules',
+      })
+      await syncSaveContract(c('a'), true)
+      expect((fetch as any).mock.calls).toHaveLength(1)
+      expect(getSyncStatuses().a).toMatchObject({ state: 'error', error: 'invalid rules' })
+    })
+
+    it('fails fast on 422 with the server message', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 422, text: async () => 'unprocessable',
+      })
+      await syncSaveContract(c('a'), true)
+      expect((fetch as any).mock.calls).toHaveLength(1)
+      expect(getSyncStatuses().a).toMatchObject({ state: 'error', error: 'unprocessable' })
+    })
+
+    it('pauses on 401 without consuming attempts and resumes after key save', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 401, text: async () => 'unauthorized',
+      })
+      await syncSaveContract(c('a'), true)
+      expect((fetch as any).mock.calls).toHaveLength(1)
+      expect(getSyncStatuses().a.state).toBe('paused')
+      ;(fetch as any).mockClear()
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await resumeSync()
+      expect(getSyncStatuses().a.state).toBe('synced')
+    })
+
+    it('honors Retry-After on 429', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({
+        ok: false, status: 429, text: async () => 'slow down',
+        headers: { get: (h: string) => (h.toLowerCase() === 'retry-after' ? '2' : null) },
+      })
+      const start = Date.now()
+      await syncSaveContract(c('a'), true)
+      expect(Date.now() - start).toBeGreaterThanOrEqual(2000)
+    })
   it('refresh follows cursors across multiple pages', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
     const page1 = { items: [c('p1')], next_cursor: 'cur-1' }

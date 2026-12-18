@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { startSyncRetries } from '@/lib/contractSync'
+import { API_KEY_CHANGE_EVENT } from '@/lib/apiKey'
 
 const LOCK_NAME = 'contract-sync-retry-leader'
 const CHANNEL_NAME = 'contract-sync-retry-leader'
@@ -96,7 +97,17 @@ export default function SyncRetryRunner() {
         onNextRetryChange: (timestamp) => setNextRetryAt(timestamp),
       })
     })
+
+    // Resume the paused sync queue as soon as the user saves a valid API key (#655).
+    const onApiKeyChange = () => {
+      if (!stop) return
+      stop()
+      stop = startSyncRetries()
+    }
+    window.addEventListener(API_KEY_CHANGE_EVENT, onApiKeyChange)
+
     return () => {
+      window.removeEventListener(API_KEY_CHANGE_EVENT, onApiKeyChange)
       stop?.()
       release()
       setNextRetryAt(null)

@@ -13,6 +13,7 @@ import {
   createContract,
   updateContract,
   removeContract,
+  getContract as fetchRemoteContract,
 } from '@/lib/contractsApi'
 import {
   CONTRACTS_KEY,
@@ -21,11 +22,15 @@ import {
   CONTRACT_SYNC_CURSOR_KEY,
 } from '@/lib/storageKeys'
 
-export type SyncState = 'synced' | 'error'
+export type SyncState = 'synced' | 'error' | 'conflict' | 'paused'
 export interface SyncStatus {
   state: SyncState
   error?: string
   at: number
+  /** Local version that failed to save because the server had a newer one. */
+  local?: WatchedContract
+  /** Server version that caused the conflict. */
+  server?: WatchedContract
 }
 
 /** Storage key used by the local contract cache; storage events on it signal cross-tab changes. */
@@ -72,6 +77,340 @@ export interface PendingSync {
   contract: WatchedContract
   attempts: number
   nextAttemptAt: number
+  /** Stable key sent with create retries so the server can dedupe (#654). */
+  idempotencyKey?: string
+}
+
+/** Storage key for the per-contract idempotency keys used by create retries. */
+const IDEMPOTENCY_KEY = 'txwatch:idempotency-keys'
+
+function getIdempotencyKeys(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(IDEMPOTENCY_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+/** Return the stable idempotency key for a contract, creating one if needed. */
+export function getIdempotencyKey(contractId: string): string {
+  const keys = getIdempotencyKeys()
+  if (keys[contractId]) return keys[contractId]
+  const key =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${contractId}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  keys[contractId] = key
+  try {
+    localStorage.setItem(IDEMPOTENCY_KEY, JSON.stringify(keys))
+  } catch {
+    // best-effort
+  }
+  return key
+}
+
+function clearIdempotencyKey(contractId: string) {
+  try {
+    const keys = getIdempotencyKeys()
+    if (!(contractId in keys)) return
+    delete keys[contractId]
+    localStorage.setItem(IDEMPOTENCY_KEY, JSON.stringify(keys))
+  } catch {
+    // best-effort
+  }
+}
+>>>> REPLACE
+
+<<<<<<< SEARCH
+const inFlight = new Set<string>()
+
+/**
+ * Push one contract to the API. On failure the operation is queued with
+ * backoff; on success any queued operation for the same contract version is
+ * cleared.
+ */
+async function pushContract(
+  op: PendingSync['op'],
+  contract: WatchedContract,
+  priorAttempts: number
+): Promise<SyncResult> {
+  // What is queued now is superseded by this push; anything queued while it
+  // is in flight is newer and must be kept.
+  const queuedBefore = JSON.stringify(getSyncQueue()[contract.id]?.contract)
+  inFlight.add(contract.id)
+  try {
+    await (op === 'create'
+      ? createContract(contract)
+      : updateContract(contract))
+    updateQueue((queue) => {
+      if (
+        queue[contract.id] &&
+        JSON.stringify(queue[contract.id].contract) === queuedBefore
+      ) {
+        delete queue[contract.id]
+      }
+    })
+    setStatus(contract.id, { state: 'synced', at: Date.now() })
+    return { ok: true }
+  } catch (e) {
+    const attempts = priorAttempts + 1
+    updateQueue((queue) => {
+      queue[contract.id] = {
+        op,
+        contract,
+        attempts,
+        nextAttemptAt: Date.now() + syncRetryDelay(attempts),
+      }
+    })
+    const error = errMsg(e)
+    setStatus(contract.id, {
+      state: 'error',
+      error:
+        attempts >= SYNC_MAX_ATTEMPTS
+          ? `${error} (gave up after ${attempts} attempts)`
+          : error,
+      at: Date.now(),
+    })
+    return { ok: false, error }
+  } finally {
+    inFlight.delete(contract.id)
+  }
+}
+=======
+/** In-flight push promises per contract id, awaited before deletes (#653). */
+const inFlight = new Map<string, Promise<SyncResult>>()
+
+/** Set while the queue is paused because the API rejected our key (401). */
+let queuePaused = false
+
+export function isSyncQueuePaused(): boolean {
+  return queuePaused
+}
+
+/** Resume a queue paused by a 401 once a valid API key has been saved (#655). */
+export function resumeSyncQueue(): void {
+  if (!queuePaused) return
+  queuePaused = false
+  void retryPendingSyncs({ ignoreBackoff: true })
+}
+
+/** Status code carried by an API error, when available. */
+function errorStatus(e: unknown): number | undefined {
+  if (e && typeof e === 'object') {
+    const anyErr = e as { status?: unknown; statusCode?: unknown }
+    if (typeof anyErr.status === 'number') return anyErr.status
+    if (typeof anyErr.statusCode === 'number') return anyErr.statusCode
+  }
+  return undefined
+}
+
+/** Retry-After header (seconds or HTTP date) in milliseconds, if present. */
+function retryAfterMs(e: unknown): number | undefined {
+  if (!e || typeof e !== 'object') return undefined
+  const anyErr = e as { retryAfter?: unknown; headers?: unknown }
+  let raw: unknown = anyErr.retryAfter
+  if (raw === undefined && anyErr.headers && typeof anyErr.headers === 'object') {
+    const headers = anyErr.headers as Record<string, unknown>
+    raw = headers['retry-after'] ?? headers['Retry-After']
+  }
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw * 1000
+  if (typeof raw === 'string') {
+    const seconds = Number(raw)
+    if (Number.isFinite(seconds)) return seconds * 1000
+    const date = Date.parse(raw)
+    if (!Number.isNaN(date)) return Math.max(0, date - Date.now())
+  }
+  return undefined
+}
+
+/** Whether a failure is worth retrying: network errors, 408, 429 and 5xx. */
+function isRetryable(e: unknown): boolean {
+  const status = errorStatus(e)
+  if (status === undefined) return true // network / timeout
+  return status === 408 || status === 429 || status >= 500
+}
+
+/** Whether the server rejected the payload itself (400/422). */
+function isValidationError(e: unknown): boolean {
+  const status = errorStatus(e)
+  return status === 400 || status === 422
+}
+
+/** Whether the server reported a version conflict (409/412). */
+function isConflictError(e: unknown): boolean {
+  const status = errorStatus(e)
+  return status === 409 || status === 412
+}
+
+/** Whether a create failed because the contract already exists on the server. */
+function isAlreadyExists(e: unknown): boolean {
+  const status = errorStatus(e)
+  if (status === 409) return true
+  const message = errMsg(e).toLowerCase()
+  return message.includes('already exists') || message.includes('duplicate')
+}
+
+/** Extract the server's copy of a contract from an error response, if any. */
+function serverCopyFromError(e: unknown): WatchedContract | undefined {
+  if (!e || typeof e !== 'object') return undefined
+  const anyErr = e as { body?: unknown; serverContract?: unknown }
+  const candidate = anyErr.serverContract ?? anyErr.body
+  if (candidate && typeof candidate === 'object' && 'id' in candidate) {
+    return candidate as WatchedContract
+  }
+  return undefined
+}
+
+/**
+ * Push one contract to the API. Failures are classified (#655):
+ * - network/408/429/5xx are queued with backoff (honoring Retry-After)
+ * - 400/422 fail immediately with the server's message
+ * - 401 pauses the queue without consuming attempts
+ * - 409/412 record a conflict for the UI to resolve (#652)
+ */
+async function pushContract(
+  op: PendingSync['op'],
+  contract: WatchedContract,
+  priorAttempts: number
+): Promise<SyncResult> {
+  // What is queued now is superseded by this push; anything queued while it
+  // is in flight is newer and must be kept.
+  const queuedBefore = JSON.stringify(getSyncQueue()[contract.id]?.contract)
+  const idempotencyKey =
+    op === 'create'
+      ? (getSyncQueue()[contract.id]?.idempotencyKey ??
+        getIdempotencyKey(contract.id))
+      : undefined
+
+  const run = async (): Promise<SyncResult> => {
+    try {
+      await (op === 'create'
+        ? createContract(contract, { idempotencyKey })
+        : updateContract(contract))
+      updateQueue((queue) => {
+        if (
+          queue[contract.id] &&
+          JSON.stringify(queue[contract.id].contract) === queuedBefore
+        ) {
+          delete queue[contract.id]
+        }
+      })
+      if (op === 'create') clearIdempotencyKey(contract.id)
+      setStatus(contract.id, { state: 'synced', at: Date.now() })
+      return { ok: true }
+    } catch (e) {
+      const error = errMsg(e)
+
+      // 401: pause the queue without consuming attempts (#655).
+      if (errorStatus(e) === 401) {
+        queuePaused = true
+        updateQueue((queue) => {
+          queue[contract.id] = {
+            op,
+            contract,
+            attempts: priorAttempts,
+            nextAttemptAt: Date.now(),
+            idempotencyKey,
+          }
+        })
+        setStatus(contract.id, {
+          state: 'paused',
+          error: error || 'API key rejected',
+          at: Date.now(),
+        })
+        return { ok: false, error }
+      }
+
+      // Create retry that hit "already exists": the server has it (#654).
+      if (op === 'create' && isAlreadyExists(e)) {
+        const serverContract = serverCopyFromError(e)
+        if (serverContract) saveContract(serverContract)
+        updateQueue((queue) => {
+          if (
+            queue[contract.id] &&
+            JSON.stringify(queue[contract.id].contract) === queuedBefore
+          ) {
+            delete queue[contract.id]
+          }
+        })
+        clearIdempotencyKey(contract.id)
+        setStatus(contract.id, { state: 'synced', at: Date.now() })
+        return { ok: true }
+      }
+
+      // 409/412: record a conflict for the UI to resolve (#652).
+      if (isConflictError(e)) {
+        let serverContract = serverCopyFromError(e)
+        if (!serverContract) {
+          try {
+            serverContract = await fetchRemoteContract(contract.id)
+          } catch {
+            // server copy unavailable; still surface the conflict
+          }
+        }
+        updateQueue((queue) => {
+          delete queue[contract.id]
+        })
+        setStatus(contract.id, {
+          state: 'conflict',
+          error,
+          at: Date.now(),
+          local: contract,
+          server: serverContract,
+        })
+        return { ok: false, error }
+      }
+
+      // 400/422: validation errors are terminal, show the server message.
+      if (isValidationError(e)) {
+        updateQueue((queue) => {
+          delete queue[contract.id]
+        })
+        setStatus(contract.id, { state: 'error', error, at: Date.now() })
+        return { ok: false, error }
+      }
+
+      // Retryable failures: queue with backoff, honoring Retry-After.
+      if (isRetryable(e)) {
+        const attempts = priorAttempts + 1
+        const delay = retryAfterMs(e) ?? syncRetryDelay(attempts)
+        updateQueue((queue) => {
+          queue[contract.id] = {
+            op,
+            contract,
+            attempts,
+            nextAttemptAt: Date.now() + delay,
+            idempotencyKey,
+          }
+        })
+        setStatus(contract.id, {
+          state: 'error',
+          error:
+            attempts >= SYNC_MAX_ATTEMPTS
+              ? `${error} (gave up after ${attempts} attempts)`
+              : error,
+          at: Date.now(),
+        })
+        return { ok: false, error }
+      }
+
+      // Anything else is treated as terminal.
+      updateQueue((queue) => {
+        delete queue[contract.id]
+      })
+      setStatus(contract.id, { state: 'error', error, at: Date.now() })
+      return { ok: false, error }
+    }
+  }
+
+  const promise = run()
+  inFlight.set(contract.id, promise)
+  try {
+    return await promise
+  } finally {
+    if (inFlight.get(contract.id) === promise) inFlight.delete(contract.id)
+  }
 }
 
 export function getSyncQueue(): Record<string, PendingSync> {
@@ -206,9 +545,10 @@ export async function syncSaveContract(
 export async function retryPendingSyncs({
   ignoreBackoff = false,
 } = {}): Promise<void> {
-  if (!isApiConfigured()) return
+  if (!isApiConfigured() || queuePaused) return
   const now = Date.now()
   for (const [id, entry] of Object.entries(getSyncQueue())) {
+    if (queuePaused) return
     if (inFlight.has(id) || entry.attempts >= SYNC_MAX_ATTEMPTS) continue
     if (!ignoreBackoff && entry.nextAttemptAt > now) continue
     if (!getContract(id)) {
@@ -228,7 +568,47 @@ export async function retryContractSync(id: string): Promise<SyncResult> {
   const entry = getSyncQueue()[id]
   const contract = getContract(id) ?? entry?.contract
   if (!contract) return { ok: false, error: 'Contract not found' }
+  queuePaused = false
   return pushContract(entry?.op ?? 'update', contract, 0)
+}
+
+/** Conflict resolution choice for a contract (#652). */
+export type ConflictResolution = 'mine' | 'server'
+
+/**
+ * Resolve a 409/412 conflict. `'mine'` re-saves the local version (overwriting
+ * the server), `'server'` stores the server's copy locally and clears the
+ * conflict. Returns the resulting contract, or null if none is available.
+ */
+export async function resolveConflict(
+  id: string,
+  choice: ConflictResolution
+): Promise<WatchedContract | null> {
+  const status = getSyncStatuses()[id]
+  const local = status?.local ?? getContract(id)
+  const server = status?.server
+
+  if (choice === 'server') {
+    if (!server) return null
+    saveContract(server)
+    setStatus(id, { state: 'synced', at: Date.now() })
+    return server
+  }
+
+  if (!local) return null
+  saveContract(local)
+  setStatus(id, { state: 'synced', at: Date.now() })
+  const result = await pushContract('update', local, 0)
+  return result.ok ? local : null
+}
+
+/** Return both versions of a conflicted contract for side-by-side comparison. */
+export function getConflictVersions(
+  id: string
+): { local?: WatchedContract; server?: WatchedContract } {
+  const status = getSyncStatuses()[id]
+  if (status?.state !== 'conflict') return {}
+  return { local: status.local, server: status.server }
 }
 
 /**
@@ -251,8 +631,19 @@ export function startSyncRetries(): () => void {
 }
 
 export async function syncDeleteContract(id: string): Promise<SyncResult> {
+  // Wait for a running create/save to finish so the delete is not processed
+  // before the create on the server (#653).
+  const pending = inFlight.get(id)
+  if (pending) {
+    try {
+      await pending
+    } catch {
+      // ignore; we are deleting anyway
+    }
+  }
   deleteContract(id)
   setStatus(id, null)
+  clearIdempotencyKey(id)
   updateQueue((queue) => {
     delete queue[id]
   })

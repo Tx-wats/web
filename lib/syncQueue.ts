@@ -7,6 +7,7 @@ export interface SyncQueueItem {
 }
 
 const QUEUE_STORAGE_KEY = 'syncQueue';
+const PAUSED_STORAGE_KEY = 'syncQueuePaused';
 
 function readQueue(): SyncQueueItem[] {
   if (typeof window === 'undefined') return [];
@@ -17,6 +18,69 @@ function readQueue(): SyncQueueItem[] {
     return Array.isArray(parsed) ? (parsed as SyncQueueItem[]) : [];
   } catch {
     return [];
+  }
+}
+
+function writeQueue(queue: SyncQueueItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+/**
+ * Whether the queue is paused (e.g. after a 401 until an API key is saved).
+ */
+export function isSyncQueuePaused(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PAUSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pause the queue without consuming attempts. Used on 401 responses.
+ */
+export function pauseSyncQueue(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PAUSED_STORAGE_KEY, '1');
+  } catch {
+    // ignore storage failures
+  }
+  clearTimer();
+}
+
+/**
+ * Resume the queue after an API key has been saved.
+ */
+export function resumeSyncQueue(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PAUSED_STORAGE_KEY);
+  } catch {
+    // ignore storage failures
+  }
+  scheduleNext();
+}
+
+/**
+ * Remove queued items whose contract no longer exists locally.
+ * `exists` returns false for contracts that have been deleted locally.
+ */
+export function pruneSyncQueue(exists: (contractId: string) => boolean): void {
+  const queue = readQueue();
+  const kept = queue.filter((item) => {
+    const contractId = typeof item.contractId === 'string' ? item.contractId : item.id;
+    return exists(contractId);
+  });
+  if (kept.length !== queue.length) {
+    writeQueue(kept);
+    notifySyncQueueChanged();
   }
 }
 
@@ -42,16 +106,19 @@ function clearTimer(): void {
 function scheduleNext(): void {
   clearTimer();
   if (!started) return;
+  if (isSyncQueuePaused()) return;
   if (typeof document !== 'undefined' && document.hidden) return;
 
   const queue = readQueue();
   if (queue.length === 0) return;
 
   const now = Date.now();
-  const earliest = queue.reduce(
-    (min, item) => (item.nextAttemptAt < min ? item.nextAttemptAt : min),
-    queue[0].nextAttemptAt,
-  );
+  const earliest = queue.reduce((min, item) => {
+    const retryAfter =
+      typeof item.retryAfterAt === 'number' ? item.retryAfterAt : 0;
+    const due = Math.max(item.nextAttemptAt, retryAfter);
+    return due < min ? due : min;
+  }, Math.max(queue[0].nextAttemptAt, typeof queue[0].retryAfterAt === 'number' ? queue[0].retryAfterAt : 0));
   const delay = Math.max(0, earliest - now);
 
   timer = setTimeout(() => {
@@ -71,7 +138,11 @@ function handleVisibilityChange(): void {
 }
 
 function handleStorage(event: StorageEvent): void {
-  if (event.key === QUEUE_STORAGE_KEY || event.key === null) {
+  if (
+    event.key === QUEUE_STORAGE_KEY ||
+    event.key === PAUSED_STORAGE_KEY ||
+    event.key === null
+  ) {
     scheduleNext();
   }
 }
@@ -85,6 +156,7 @@ export function startSyncRetries(callback?: () => void): void {
   if (typeof window === 'undefined') return;
   if (!isApiConfigured()) return;
   if (started) return;
+  if (isSyncQueuePaused()) return;
 
   started = true;
   onDue = callback ?? null;
@@ -101,6 +173,13 @@ export function startSyncRetries(callback?: () => void): void {
 export function notifySyncQueueChanged(): void {
   if (!started) return;
   scheduleNext();
+}
+
+/**
+ * Re-arm the timer after an API key is saved, resuming a paused queue.
+ */
+export function notifyApiKeySaved(): void {
+  resumeSyncQueue();
 }
 
 export function stopSyncRetries(): void {
