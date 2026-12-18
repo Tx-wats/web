@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { bucketAlerts, AlertBucket, AlertGroupBy } from '@/lib/dashboard'
+import { useNow } from '@/hooks/useNow'
 import { AlertPayload } from '@/types'
 
 export const SERIES_COLORS = [
@@ -211,7 +212,11 @@ export interface AlertActivityChartProps {
 
 export default function AlertActivityChart(props: AlertActivityChartProps) {
   const [groupBy, setGroupBy] = useState<AlertGroupBy>('network')
-  const anchor = props.now ?? new Date()
+  const now = useNow()
+  const anchor = useMemo(
+    () => props.now ?? new Date(Math.floor(now.getTime() / 60000) * 60000),
+    [props.now, now]
+  )
   const alerts = props.alerts ?? []
 
   const daily = useMemo(
