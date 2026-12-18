@@ -98,7 +98,7 @@ function ruleLabel(ruleType: string): string {
 function describeAlert(alert: AlertPayload): string {
   const parts: string[] = [ruleLabel(alert.rule_triggered)]
   if (alert.amount !== undefined && alert.amount !== null) {
-    parts.push(formatAmount(alert.amount))
+    parts.push(formatAmount(alert.amount, alert.asset))
   }
   if (alert.function_name) {
     parts.push(alert.function_name)
