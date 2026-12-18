@@ -178,6 +178,8 @@ export default function ContractDetailPage({
     }
   }, [contract])
 
+  const lastPersistError = useRef<string | undefined>(undefined)
+
   /**
    * Saves locally and syncs. Returns false when local storage failed or the
    * server reported a conflicting edit (409/412), in which case the caller
@@ -187,6 +189,7 @@ export default function ContractDetailPage({
     updated: WatchedContract,
     source: 'rules' | 'metadata' | 'toggle' = 'toggle'
   ): Promise<boolean> {
+    lastPersistError.current = undefined
     const run = syncSaveContract(updated, false)
     inFlightSaves.current.add(run)
     let result
@@ -195,7 +198,10 @@ export default function ContractDetailPage({
     } finally {
       inFlightSaves.current.delete(run)
     }
-    if (!result.localSaved) return false
+    if (!result.localSaved) {
+      lastPersistError.current = result.error
+      return false
+    }
     if (isConflictError(result)) {
       const server = (result as { server?: WatchedContract }).server
       if (server) {
@@ -253,9 +259,16 @@ export default function ContractDetailPage({
       if (inFlightSaves.current.size > 0) {
         await Promise.allSettled(Array.from(inFlightSaves.current))
       }
+      const result = await syncDeleteContract(params.id)
+      if (!result.ok) {
+        showToast('Could not delete contract on the server', 'error')
+        return
+      }
       trackEvent('contract_deleted', { contractId: params.id })
-      await syncDeleteContract(params.id)
       router.push('/contracts')
+      showToast('Contract deleted', 'success')
+    } catch {
+      showToast('Could not delete contract on the server', 'error')
     } finally {
       setDeleting(false)
     }
@@ -297,7 +310,8 @@ export default function ContractDetailPage({
     if (!(await persist(updated, 'rules'))) {
       if (!conflict) {
         setRulesError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
@@ -446,7 +460,8 @@ export default function ContractDetailPage({
     if (!(await persist(updated, 'metadata'))) {
       if (!conflict) {
         setMetadataError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
