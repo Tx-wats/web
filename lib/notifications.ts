@@ -19,6 +19,7 @@ interface ContractNotificationState {
   queuedAlerts: AlertPayload[]
   contractLabel: string
   contractPath: string
+  network?: string
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -142,7 +143,12 @@ function flushQueuedAlerts(contractPath: string): void {
   const queued = state.queuedAlerts
   state.queuedAlerts = []
   state.lastNotifiedAt = Date.now()
-  showNotification(queued, state.contractLabel, state.contractPath)
+  showNotification(
+    queued,
+    state.contractLabel,
+    state.contractPath,
+    state.network
+  )
 }
 
 /** Notify per contract, delivering throttled alerts together after the cooldown. */
@@ -170,6 +176,7 @@ export function notifyNewAlerts(
       queuedAlerts: [],
       contractLabel,
       contractPath,
+      network,
       timer: null,
     })
     return true
@@ -177,6 +184,7 @@ export function notifyNewAlerts(
 
   state.queuedAlerts.push(...alerts)
   state.contractLabel = contractLabel
+  if (network !== undefined) state.network = network
   if (!state.timer) {
     const remaining = Math.max(
       0,
