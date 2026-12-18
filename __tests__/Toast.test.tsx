@@ -142,6 +142,95 @@ describe('Toast', () => {
     expect(onAction).toHaveBeenCalledTimes(1)
   })
 
+  it('pauses auto-close while focused and resumes when focus leaves', () => {
+    render(<Toast message="Focus" type="success" duration={2000} />)
+    const toast = screen.getByRole('status')
+
+    fireEvent.focus(toast)
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    fireEvent.blur(toast)
+    act(() => {
+      vi.advanceTimersByTime(1999)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps error toasts on screen longer than the default duration', () => {
+    render(<Toast message="Something broke" type="error" duration={2000} />)
+
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(10000)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps toasts with an action on screen until dismissed', () => {
+    const onAction = vi.fn()
+    render(
+      <Toast
+        message="Undo?"
+        type="success"
+        duration={2000}
+        actionLabel="Undo"
+        onAction={onAction}
+      />
+    )
+
+    act(() => {
+      vi.advanceTimersByTime(60000)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Dismiss notification' })
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('moves focus to a sensible fallback when a focused toast closes', () => {
+    function Harness() {
+      const [show, setShow] = React.useState(true)
+      return (
+        <div>
+          <button type="button">Before</button>
+          {show && (
+            <Toast
+              message="Focused"
+              type="success"
+              duration={2000}
+              onClose={() => setShow(false)}
+            />
+          )}
+          <button type="button">After</button>
+        </div>
+      )
+    }
+
+    render(<Harness />)
+    const toast = screen.getByRole('status')
+    fireEvent.focus(toast)
+
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it('queues up to three notifications and uses the mobile safe-area inset', () => {
     function TriggerToasts() {
       const { showToast } = useToast()

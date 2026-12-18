@@ -367,6 +367,29 @@ export async function refreshContracts(): Promise<{
     const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
     replaceContracts([...fetched, ...localOnly])
     fetched.forEach((c) => {
+    const remote = await listContracts()
+    const queue = getSyncQueue()
+    const local = getContracts()
+    const localById = new Map(local.map((c) => [c.id, c]))
+    const remoteIds = new Set(remote.map((c) => c.id))
+    const localOnly = local.filter((c) => !remoteIds.has(c.id))
+    // Keep the local version of any contract with a queued change so an
+    // unsent offline edit is not replaced by the server copy (#650).
+    const merged = remote.map((c) => {
+      const pending = queue[c.id]
+      if (!pending) return c
+      return localById.get(c.id) ?? pending.contract
+    })
+    replaceContracts([...merged, ...localOnly])
+    remote.forEach((c) => {
+      if (queue[c.id]) {
+        setStatus(c.id, {
+          state: 'error',
+          error: 'Pending sync',
+          at: Date.now(),
+        })
+        return
+      }
       setStatus(c.id, { state: 'synced', at: Date.now() })
     })
     localOnly.forEach((c) => {
