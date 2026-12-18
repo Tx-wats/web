@@ -2,6 +2,7 @@ import {
   createContract,
   updateContract,
   validateContractEntry,
+  fetchContractsPage,
 } from "./api";
 import { getContract, putContract, deleteContract } from "./cache";
 import {
@@ -16,6 +17,48 @@ const pushChains = new Map<string, Promise<void>>();
 
 /** Latest `updated_at` that has been sent to the server per contract ID. */
 const latestSentUpdatedAt = new Map<string, string>();
+
+/**
+ * Fetch contracts from the server page by page, persisting each page as it
+ * arrives so that progress is kept if a later page fails. Stops when the
+ * local limit is reached, the server reports no further pages, or the last
+ * known contract has been seen.
+ */
+export async function fetchContracts(options: {
+  limit?: number;
+  cursor?: string;
+  lastKnownId?: string;
+} = {}): Promise<WatchedContract[]> {
+  const { limit, lastKnownId } = options;
+  let cursor = options.cursor;
+  const collected: WatchedContract[] = [];
+
+  while (true) {
+    const page = await fetchContractsPage({ limit, cursor });
+    const entries = page.contracts ?? [];
+
+    for (const entry of entries) {
+      const validated = validateContractEntry(entry);
+      if (!validated) {
+        continue;
+      }
+      await putContract(validated);
+      collected.push(validated);
+
+      if (lastKnownId && validated.id === lastKnownId) {
+        return collected;
+      }
+      if (limit !== undefined && collected.length >= limit) {
+        return collected;
+      }
+    }
+
+    if (!page.nextCursor || page.nextCursor === cursor || entries.length === 0) {
+      return collected;
+    }
+    cursor = page.nextCursor;
+  }
+}
 
 /**
  * Push a single local contract to the server, reconciling the authoritative

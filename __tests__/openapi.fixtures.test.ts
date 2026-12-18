@@ -24,6 +24,7 @@ const REQUIRED_SCHEMAS: readonly SchemaName[] = [
   'AlertPayload',
   'AlertEnvelope',
   'ErrorBody',
+  'AuthMe',
 ]
 
 const root = resolve(__dirname, '..')
@@ -59,7 +60,12 @@ describe('OpenAPI contract', () => {
   it('declares the routes the client calls', () => {
     const paths = Object.keys(spec.paths)
     expect(paths).toEqual(
-      expect.arrayContaining(['/contracts', '/contracts/{id}', '/alerts'])
+      expect.arrayContaining([
+        '/contracts',
+        '/contracts/{id}',
+        '/alerts',
+        '/auth/me',
+      ])
     )
     expect(Object.keys(spec.paths['/contracts'])).toEqual(
       expect.arrayContaining(['get', 'post'])
@@ -69,6 +75,69 @@ describe('OpenAPI contract', () => {
     )
     expect(Object.keys(spec.paths['/alerts'])).toEqual(
       expect.arrayContaining(['get'])
+    )
+    expect(Object.keys(spec.paths['/auth/me'])).toEqual(
+      expect.arrayContaining(['get'])
+    )
+  })
+
+  it('documents pagination parameters on list endpoints', () => {
+    const paramNames = (path: string, method: string): string[] => {
+      const op = spec.paths[path][method]
+      const params = [
+        ...(op.parameters ?? []),
+        ...(spec.paths[path].parameters ?? []),
+      ]
+      return params.map((p: { name?: string; $ref?: string }) => {
+        if (p.$ref) {
+          const refName = p.$ref.split('/').pop() as string
+          return (spec.components.parameters[refName] as { name: string }).name
+        }
+        return p.name as string
+      })
+    }
+    for (const [path, method] of [
+      ['/contracts', 'get'],
+      ['/alerts', 'get'],
+    ] as const) {
+      expect(paramNames(path, method)).toEqual(
+        expect.arrayContaining(['limit', 'offset'])
+      )
+    }
+  })
+
+  it('documents the new fields on rules, contracts and alerts', () => {
+    const ruleProps = Object.keys(schemas.AlertRule.properties)
+    expect(ruleProps).toEqual(expect.arrayContaining(['asset', 'decimals']))
+
+    const contractProps = Object.keys(schemas.WatchedContract.properties)
+    expect(contractProps).toEqual(
+      expect.arrayContaining([
+        'webhook_format',
+        'webhook_headers',
+        'previous_secret',
+        'previous_secret_expires_at',
+      ])
+    )
+
+    const alertProps = Object.keys(schemas.AlertPayload.properties)
+    expect(alertProps).toEqual(expect.arrayContaining(['delivery_status']))
+  })
+
+  it('keeps the generated types in sync with the spec', () => {
+    // `npm run gen:api-types` writes lib/api-types.ts from docs/openapi.yaml.
+    // Regenerating in-memory and comparing against the committed file fails CI
+    // whenever the spec is edited without regenerating the types.
+    const { execFileSync } = require('node:child_process') as typeof import('node:child_process')
+    const generatedPath = resolve(root, 'lib/api-types.ts')
+    const before = readFileSync(generatedPath, 'utf8')
+    execFileSync('npm', ['run', 'gen:api-types'], {
+      cwd: root,
+      stdio: 'pipe',
+    })
+    const after = readFileSync(generatedPath, 'utf8')
+    expect(after, 'lib/api-types.ts is out of date; run npm run gen:api-types').toBe(
+      before
     )
   })
 })
@@ -106,6 +175,22 @@ describe('contract fixtures validate against the schema', () => {
       if (!ok) console.error(status, validate.errors)
       expect(ok, `error ${status} should be a valid ErrorBody`).toBe(true)
     }
+  })
+
+  it('accepts an AuthMe response', () => {
+    const validate = compile(schemas.AuthMe)
+    const data = fixture('auth.me.json')
+    const ok = validate(data)
+    if (!ok) console.error(validate.errors)
+    expect(ok).toBe(true)
+  })
+
+  it('accepts rules with asset and decimals', () => {
+    const validate = compile({ type: 'array', items: schemas.AlertRule })
+    const data = fixture('rules.list.json')
+    const ok = validate(data)
+    if (!ok) console.error(validate.errors)
+    expect(ok).toBe(true)
   })
 
   it('rejects a contract missing required fields', () => {
