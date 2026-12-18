@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react'
 import { getApiKey, setApiKey } from '@/lib/apiAuth'
 
+/** Dispatched on window whenever a new API key is saved (#655). */
+export const API_KEY_SAVED_EVENT = 'tx-watch:api-key-saved'
+
 /** API key sent to tx-watch-core as `Authorization: Bearer <key>` (#256). */
 export default function ApiKeySetting() {
   const [draft, setDraft] = useState('')
@@ -13,8 +16,12 @@ export default function ApiKeySetting() {
   }, [])
 
   const handleSave = () => {
-    setApiKey(draft.trim() || null)
+    const key = draft.trim() || null
+    setApiKey(key)
     setSaved(true)
+    if (key) {
+      window.dispatchEvent(new CustomEvent(API_KEY_SAVED_EVENT))
+    }
   }
 
   return (

@@ -56,11 +56,30 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     /** Parsed Retry-After header in milliseconds, when present. */
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: number,
+    /** Parsed response body, when the server returned JSON. */
+    readonly body?: unknown
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+/**
+ * Whether a failed request is worth retrying: network errors (no status),
+ * 408, 429 and 5xx. Validation (400/422), auth (401) and conflict (409/412)
+ * responses can never succeed by simply sending the same request again.
+ */
+export function isRetryableError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return (
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status >= 500
+    )
+  }
+  // Network errors and timeouts surface as plain Errors (no status).
+  return true
 }
 
 /** Parse a Retry-After header (delta-seconds or HTTP-date) into milliseconds. */
@@ -138,9 +157,10 @@ export async function apiFetch<T>(
     if (!res.ok) {
       const text = await res.text()
       let message = `HTTP ${res.status}`
+      let body: unknown
       if (text) {
         try {
-          const body = JSON.parse(text)
+          body = JSON.parse(text)
           message = extractErrorMessage(body) ?? text
         } catch {
           message = text
@@ -150,7 +170,8 @@ export async function apiFetch<T>(
       throw new ApiError(
         message,
         res.status,
-        parseRetryAfter(res.headers?.get('retry-after') ?? null)
+        parseRetryAfter(res.headers?.get('retry-after') ?? null),
+        body
       )
     }
 

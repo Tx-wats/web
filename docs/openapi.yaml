@@ -59,6 +59,20 @@ paths:
       tags: [contracts]
       summary: Create a watched contract
       operationId: createContract
+      description: |
+        Creates a watched contract. Creation is safe to retry: the client sends
+        an `Idempotency-Key` header that stays the same across every retry of
+        the same create request (including retries after a timeout where the
+        core may already have stored the contract).
+
+        A core that enforces idempotency answers a repeated `POST` with the
+        same key and the same `WatchedContract.id` with `409` and the stored
+        contract in the body. The client treats that `409` as success and
+        stores the server's copy, so a timed-out create is never marked as
+        failed and never duplicated. A core that is lenient and creates the
+        record twice is tolerated by the client, which keeps the server's copy.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -76,8 +90,26 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |
+            A contract with the same `id` already exists (typically a retry of
+            a create request that timed out after the core stored it). The
+            body carries the server's stored copy; the client treats this as
+            success and stores it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchedContract'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 
   /contracts/{id}:
     parameters:
@@ -86,6 +118,20 @@ paths:
       tags: [contracts]
       summary: Replace a watched contract
       operationId: updateContract
+      description: |
+        Replaces a watched contract. Updates are conditional so two devices
+        editing the same contract cannot silently overwrite each other.
+
+        The client sends the version it based its edit on, either as
+        `If-Match: "<etag>"` (the `ETag` returned by the last read/write) or,
+        when the core does not issue ETags, by including the `updated_at` it
+        last saw in the request body. A core that detects a stale version
+        answers `412` (ETag mismatch) or `409` (stale `updated_at`) with the
+        server's current contract in the body. The client then lets the user
+        keep their version (re-send with the fresh version), take the server's
+        version, or compare both.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -95,6 +141,11 @@ paths:
       responses:
         '200':
           description: The updated contract, as stored by the core.
+          headers:
+            ETag:
+              description: Opaque version tag for the stored contract.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -105,8 +156,20 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
     delete:
       tags: [contracts]
       summary: Delete a watched contract
@@ -171,6 +234,28 @@ components:
       description: The client-side contract identifier (`WatchedContract.id`).
       schema:
         type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Client-generated key (e.g. a UUID) that identifies one logical create
+        request. It must be identical across retries of that request so the
+        core can recognise a duplicate `POST` and answer `409` with the stored
+        contract instead of creating it twice.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        Version precondition for an update: the `ETag` of the contract the
+        edit was based on. Cores that do not issue ETags may instead compare
+        the `updated_at` in the request body. A mismatch yields `412` (or
+        `409` for an `updated_at` check) with the server's current contract.
+      schema:
+        type: string
     ContractIdQuery:
       name: contract_id
       in: query
@@ -199,7 +284,9 @@ components:
 
   responses:
     BadRequest:
-      description: The request body or parameters were invalid.
+      description: |
+        The request body or parameters were invalid. A permanent failure: the
+        client does not retry it and surfaces the server's message immediately.
       content:
         application/json:
           schema:
@@ -207,11 +294,80 @@ components:
         text/plain:
           schema:
             type: string
+    UnprocessableEntity:
+      description: |
+        The request was well-formed but semantically rejected (e.g. an invalid
+        alert rule). A permanent failure: the client does not retry it and
+        surfaces the server's message immediately.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    RequestTimeout:
+      description: |
+        The core timed out handling the request. Transient: the client retries
+        (honouring `Retry-After` when present).
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    ServerError:
+      description: |
+        The core failed unexpectedly. Transient: the client retries with
+        backoff (honouring `Retry-After` when present).
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    Conflict:
+      description: |
+        The request conflicts with the current state of the resource. On
+        `PUT /contracts/{id}` this means the `updated_at` the client based its
+        edit on is stale; on `POST /contracts` it means a contract with the
+        same `id` already exists. The body carries the server's current
+        contract so the client can keep its version, take the server's, or
+        compare both.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/WatchedContract'
+    PreconditionFailed:
+      description: |
+        The `If-Match` ETag did not match the stored contract's current ETag,
+        i.e. another device saved a newer version. The body carries the
+        server's current contract so the client can keep its version, take the
+        server's, or compare both.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/WatchedContract'
     Unauthorized:
       description: |
         The credential is missing, invalid or expired. The client dispatches a
         `txwatch:auth-required` event and surfaces an `ApiError` with
         `status: 401`. May include a `WWW-Authenticate` header.
+
+        A `401` is not retried and does not consume retry attempts: the client
+        pauses syncing until a valid key is saved, then resumes.
       headers:
         WWW-Authenticate:
           description: Present when the core wants to advertise the scheme.
@@ -238,7 +394,8 @@ components:
     RateLimited:
       description: |
         Too many requests. The `Retry-After` header (delta-seconds or
-        HTTP-date) tells the alert poller how long to wait before retrying.
+        HTTP-date) tells the alert poller and the contract sync how long to
+        wait before retrying.
       headers:
         Retry-After:
           description: Seconds or an HTTP-date after which the client may retry.
@@ -253,8 +410,9 @@ components:
             type: string
     Unavailable:
       description: |
-        The core is overloaded or temporarily unavailable. `Retry-After` is
-        honoured exactly like `429`.
+        The core is overloaded or temporarily unavailable. Transient: the
+        client retries with backoff and `Retry-After` is honoured exactly like
+        `429`.
       headers:
         Retry-After:
           description: Seconds or an HTTP-date after which the client may retry.
@@ -354,7 +512,11 @@ components:
         updated_at:
           type: integer
           format: int64
-          description: Last update time, epoch milliseconds.
+          description: |
+            Last update time, epoch milliseconds. Used as the optimistic
+            concurrency version when the core does not issue ETags: an update
+            whose `updated_at` is older than the stored value is rejected with
+            `409` and the server's current contract.
 
     AlertEnvelope:
       type: object
