@@ -190,17 +190,9 @@ export default function RuleBuilder({
   function buildRule(): AlertRule | null {
     switch (draftType) {
       case 'LargeTransfer': {
-        // Validate the raw text: a parsed number loses precision information.
-        const result = validateThreshold(thresholdText)
-        if (!result.ok) {
-          setError(result.error)
-          return null
-        }
         const asset = assetText.trim()
-        if (!asset || asset.toUpperCase() === 'XLM') {
-          return { type: 'LargeTransfer', threshold_xlm: result.value }
-        }
-        if (!/^[A-Za-z0-9]{1,12}$/.test(asset) && !isValidContractId(asset)) {
+        const isXlm = !asset || asset.toUpperCase() === 'XLM'
+        if (!isXlm && !/^[A-Za-z0-9]{1,12}$/.test(asset) && !isValidContractId(asset)) {
           setError(
             'Asset must be a code (1-12 letters/digits) or a token contract ID'
           )
@@ -208,6 +200,15 @@ export default function RuleBuilder({
         }
         const decimals =
           decimalsText.trim() === '' ? undefined : Number(decimalsText)
+        // Validate the raw text: a parsed number loses precision information.
+        const result = validateThreshold(thresholdText, asset, decimals)
+        if (!result.ok) {
+          setError(result.error)
+          return null
+        }
+        if (isXlm) {
+          return { type: 'LargeTransfer', threshold_xlm: result.value }
+        }
         if (
           decimals !== undefined &&
           (!Number.isInteger(decimals) || decimals < 0 || decimals > 18)

@@ -108,4 +108,25 @@ describe('formatRuleSummary thresholds', () => {
     const { formatRuleSummary } = await import('../lib/format')
     expect(formatRuleSummary({ type: 'LargeTransfer', threshold_xlm })).toBe(expected)
   })
+
+  it('shows the asset label for XLM, asset codes, and contract addresses', async () => {
+    const { formatRuleSummary } = await import('../lib/format')
+    expect(
+      formatRuleSummary({ type: 'LargeTransfer', threshold_xlm: 10000 })
+    ).toBe('> 10,000 XLM')
+    expect(
+      formatRuleSummary({
+        type: 'LargeTransfer',
+        threshold_xlm: 10000,
+        asset: 'USDC',
+      })
+    ).toBe('> 10,000 USDC')
+    expect(
+      formatRuleSummary({
+        type: 'LargeTransfer',
+        threshold_xlm: 500,
+        asset: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4',
+      })
+    ).toBe('> 500 CAAA…BSC4')
+  })
 })
