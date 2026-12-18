@@ -1,5 +1,10 @@
 import type { AlertRule, Network, WatchedContract } from '@/types'
-import { isAlertRuleType, isWebhookFormat, parseAlertRule } from '@/types'
+import {
+  isAlertRuleType,
+  isValidAlertAsset,
+  isWebhookFormat,
+  parseAlertRule,
+} from '@/types'
 import { parseWebhookHeaders } from '@/lib/webhookHeaders'
 import {
   isValidContractId,
@@ -202,10 +207,23 @@ function validateRule(rule: unknown): AlertRule | string {
     if (type === 'LargeTransfer') {
       const threshold = (rule as { threshold_xlm?: unknown }).threshold_xlm
       if (typeof threshold !== 'number') return 'threshold_xlm must be a number'
-      return `invalid threshold_xlm: ${validateThresholdNumber(threshold) ?? 'must be a valid number'}`
+      const thresholdErr = validateThresholdNumber(threshold)
+      if (thresholdErr !== null)
+        return `invalid threshold_xlm: ${thresholdErr}`
+      const asset = (rule as { asset?: unknown }).asset
+      if (
+        asset !== undefined &&
+        (typeof asset !== 'string' || !isValidAlertAsset(asset))
+      )
+        return 'asset must be a code (1-12 letters/digits) or a token contract ID'
+      return 'invalid LargeTransfer rule'
     }
-    if (type === 'AdminFunctionCalled')
+    if (type === 'AdminFunctionCalled') {
+      const names = (rule as { function_names?: unknown }).function_names
+      if (Array.isArray(names) && names.length === 0)
+        return 'function_names must not be empty'
       return 'function_names must be an array of strings'
+    }
     return 'function_name must be a non-empty string'
   }
   if (parsed.type === 'AdminFunctionCalled') {

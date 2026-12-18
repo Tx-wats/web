@@ -1,4 +1,5 @@
 import { isValidFunctionName } from '@/lib/soroban'
+import { isValidContractId } from '@/lib/stellar'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 
 export type Network = 'mainnet' | 'testnet' | 'futurenet'
@@ -78,6 +79,11 @@ export function largeTransferAssetLabel(rule: { asset?: string }): string {
   return asset.length > 12 ? `${asset.slice(0, 4)}...${asset.slice(-4)}` : asset
 }
 
+export function isValidAlertAsset(asset: string): boolean {
+  const trimmed = asset.trim()
+  return /^[A-Za-z0-9]{1,12}$/.test(trimmed) || isValidContractId(trimmed)
+}
+
 export function isRuleEnabled(rule: AlertRule): boolean {
   return rule.enabled !== false
 }
@@ -101,7 +107,7 @@ export function parseAlertRule(value: unknown): AlertRule | null {
         return null
       if (
         r.asset !== undefined &&
-        (typeof r.asset !== 'string' || !r.asset.trim())
+        (typeof r.asset !== 'string' || !isValidAlertAsset(r.asset))
       )
         return null
       if (
@@ -126,7 +132,8 @@ export function parseAlertRule(value: unknown): AlertRule | null {
       )
         return null
       const names = (r.function_names as string[]).map((n) => n.trim())
-      if (!names.every((n) => isValidFunctionName(n))) return null
+      if (names.length === 0 || !names.every((n) => isValidFunctionName(n)))
+        return null
       return { ...base, type: r.type, function_names: names }
     }
     case 'FunctionCalled': {
@@ -212,6 +219,8 @@ export interface AlertPayload {
   transaction_hash: string
   function_name?: string
   amount?: number
+  /** Optional asset code (e.g. "XLM", "USDC") or token contract ID; absent when unknown. */
+  asset?: string
   timestamp: number
   horizon_link: string
   /** Set on simulated (test) deliveries so receivers can tell them from real

@@ -137,22 +137,25 @@ export function formatRuleSummary(rule: AlertRule): string {
 export function formatRuleAccessibleName(rule: AlertRule): string {
   return `${getRuleMeta(rule.type).label} ${formatRuleSummary(rule)}`.trim()
 /**
- * Formats an XLM amount for display (e.g. "1,234.5 XLM").
+ * Formats a transfer amount for display (e.g. "1,234.5 XLM" or "1,234.5").
  *
  * Accepts either a numeric amount or a string (as returned by the API) and
  * falls back to the raw value when it cannot be parsed as a number.
+ * Leaves out the asset suffix when `asset` is undefined or empty.
  */
 export function formatAmount(
-  amount: number | string | null | undefined
+  amount: number | string | null | undefined,
+  asset?: string
 ): string {
   if (amount === null || amount === undefined || amount === '') {
     return '—'
   }
 
+  const suffix = asset?.trim() ? ` ${asset.trim()}` : ''
   const value = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(value)) {
-    return `${amount} XLM`
+    return `${amount}${suffix}`
   }
 
-  return `${value.toLocaleString(undefined, { maximumFractionDigits: 7 })} XLM`
+  return `${value.toLocaleString(undefined, { maximumFractionDigits: 7 })}${suffix}`
 }
