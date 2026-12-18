@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { startSyncRetries } from '@/lib/contractSync'
 import { API_KEY_CHANGE_EVENT } from '@/lib/apiKey'
 
@@ -88,10 +88,14 @@ function electLeader(onBecomeLeader: () => void): () => void {
 
 /** Replays failed contract syncs on load, on reconnect and as backoff elapses (#253). */
 export default function SyncRetryRunner() {
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null)
+
   useEffect(() => {
     let stop: (() => void) | null = null
     const release = electLeader(() => {
-      stop = startSyncRetries()
+      stop = startSyncRetries({
+        onNextRetryChange: (timestamp) => setNextRetryAt(timestamp),
+      })
     })
 
     // Resume the paused sync queue as soon as the user saves a valid API key (#655).
@@ -106,7 +110,17 @@ export default function SyncRetryRunner() {
       window.removeEventListener(API_KEY_CHANGE_EVENT, onApiKeyChange)
       stop?.()
       release()
+      setNextRetryAt(null)
     }
   }, [])
-  return null
+
+  if (nextRetryAt === null) return null
+
+  const formatted = new Date(nextRetryAt).toLocaleTimeString()
+
+  return (
+    <span className="sync-retry-next" aria-live="polite">
+      Sync failing — next retry at {formatted}
+    </span>
+  )
 }

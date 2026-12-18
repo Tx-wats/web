@@ -289,5 +289,41 @@ describe('contractSync', () => {
       await syncSaveContract(c('a'), true)
       expect(Date.now() - start).toBeGreaterThanOrEqual(2000)
     })
+  it('refresh follows cursors across multiple pages', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+    const page1 = { items: [c('p1')], next_cursor: 'cur-1' }
+    const page2 = { items: [c('p2')], next_cursor: 'cur-2' }
+    const page3 = { items: [c('p3')], next_cursor: null }
+    ;(fetch as any)
+      .mockResolvedValueOnce({ ok: true, json: async () => page1 })
+      .mockResolvedValueOnce({ ok: true, json: async () => page2 })
+      .mockResolvedValueOnce({ ok: true, json: async () => page3 })
+    const r = await refreshContracts()
+    expect(r.contracts.map((x) => x.id).sort()).toEqual(['p1', 'p2', 'p3'])
+    const urls = (fetch as any).mock.calls.map((call: any[]) => String(call[0]))
+    expect(urls[0]).toContain('limit=')
+    expect(urls[1]).toContain('cursor=cur-1')
+    expect(urls[2]).toContain('cursor=cur-2')
+  })
+
+  it('refresh resumes from the saved cursor after an interrupted load', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+    const page1 = { items: [c('p1')], next_cursor: 'cur-1' }
+    ;(fetch as any)
+      .mockResolvedValueOnce({ ok: true, json: async () => page1 })
+      .mockRejectedValueOnce(new Error('timeout'))
+    const first = await refreshContracts()
+    expect(first.error).toBe('timeout')
+    expect(getContracts().map((x) => x.id)).toContain('p1')
+
+    ;(fetch as any).mockReset()
+    ;(fetch as any).mockResolvedValueOnce({
+      ok: true, json: async () => ({ items: [c('p2')], next_cursor: null }),
+    })
+    const second = await refreshContracts()
+    expect(second.error).toBeUndefined()
+    const urls = (fetch as any).mock.calls.map((call: any[]) => String(call[0]))
+    expect(urls[0]).toContain('cursor=cur-1')
+    expect(getContracts().map((x) => x.id).sort()).toEqual(['p1', 'p2'])
   })
 })

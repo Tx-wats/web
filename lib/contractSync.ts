@@ -19,6 +19,7 @@ import {
   CONTRACTS_KEY,
   SYNC_QUEUE_KEY,
   SYNC_STATUS_KEY,
+  CONTRACT_SYNC_CURSOR_KEY,
 } from '@/lib/storageKeys'
 
 export type SyncState = 'synced' | 'error' | 'conflict' | 'paused'
@@ -656,24 +657,130 @@ export async function syncDeleteContract(id: string): Promise<SyncResult> {
   }
 }
 
+/** Maximum number of contracts fetched per page from the API. */
+export const CONTRACTS_PAGE_LIMIT = 100
+
+/** Maximum number of pages fetched in a single refresh before giving up. */
+export const CONTRACTS_MAX_PAGES = 50
+
+interface ContractSyncCursor {
+  /** Cursor to resume from; null/undefined means start from the beginning. */
+  cursor?: string | null
+  /** Ids already fetched in earlier pages of an interrupted refresh. */
+  ids: string[]
+}
+
+function getContractSyncCursor(): ContractSyncCursor | null {
+  try {
+    const raw = localStorage.getItem(CONTRACT_SYNC_CURSOR_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      cursor: typeof parsed.cursor === 'string' ? parsed.cursor : null,
+      ids: Array.isArray(parsed.ids) ? parsed.ids : [],
+    }
+  } catch {
+    return null
+  }
+}
+
+function setContractSyncCursor(cursor: ContractSyncCursor | null) {
+  try {
+    if (cursor) {
+      localStorage.setItem(CONTRACT_SYNC_CURSOR_KEY, JSON.stringify(cursor))
+    } else {
+      localStorage.removeItem(CONTRACT_SYNC_CURSOR_KEY)
+    }
+  } catch {
+    // cursor is best-effort
+  }
+}
+
 /**
  * With an API configured, the API is the source of truth: replace the local
  * cache with its list, preserving server timestamps. Contracts that exist only
  * locally (e.g. created while offline) are kept and marked as pending upload
  * rather than deleted, so their alert history is not lost. On failure the
  * cache is kept and the error returned.
+ *
+ * The list is fetched in pages (`limit`/`cursor`). Each page is merged into
+ * the local cache as it arrives and the resume cursor is persisted, so an
+ * interrupted refresh picks up where it left off instead of re-downloading
+ * everything.
  */
 export async function refreshContracts(): Promise<{
   contracts: WatchedContract[]
   error?: string
 }> {
   if (!isApiConfigured()) return { contracts: getContracts() }
+
+  const saved = getContractSyncCursor()
+  const fetched: WatchedContract[] = []
+  const fetchedIds = new Set<string>(saved?.ids ?? [])
+  let cursor: string | null | undefined = saved?.cursor ?? undefined
+  let pages = 0
+
   try {
-    const remote = await listContracts()
-    const remoteIds = new Set(remote.map((c) => c.id))
+    for (;;) {
+      const page = await listContracts({
+        limit: CONTRACTS_PAGE_LIMIT,
+        cursor: cursor ?? undefined,
+      })
+      const items = page.items ?? []
+      for (const c of items) {
+        if (!fetchedIds.has(c.id)) {
+          fetchedIds.add(c.id)
+          fetched.push(c)
+        }
+      }
+      // Persist progress after every page so a failure keeps what we have.
+      setContractSyncCursor({
+        cursor: page.nextCursor ?? null,
+        ids: [...fetchedIds],
+      })
+      // Merge this page into the local cache immediately.
+      const local = getContracts()
+      const merged = new Map<string, WatchedContract>()
+      for (const c of local) merged.set(c.id, c)
+      for (const c of fetched) merged.set(c.id, c)
+      replaceContracts([...merged.values()])
+      items.forEach((c) => {
+        setStatus(c.id, { state: 'synced', at: Date.now() })
+      })
+
+      pages += 1
+      if (!page.nextCursor || pages >= CONTRACTS_MAX_PAGES) break
+      cursor = page.nextCursor
+    }
+
+    const remoteIds = new Set(fetched.map((c) => c.id))
     const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
-    replaceContracts([...remote, ...localOnly])
+    replaceContracts([...fetched, ...localOnly])
+    fetched.forEach((c) => {
+    const remote = await listContracts()
+    const queue = getSyncQueue()
+    const local = getContracts()
+    const localById = new Map(local.map((c) => [c.id, c]))
+    const remoteIds = new Set(remote.map((c) => c.id))
+    const localOnly = local.filter((c) => !remoteIds.has(c.id))
+    // Keep the local version of any contract with a queued change so an
+    // unsent offline edit is not replaced by the server copy (#650).
+    const merged = remote.map((c) => {
+      const pending = queue[c.id]
+      if (!pending) return c
+      return localById.get(c.id) ?? pending.contract
+    })
+    replaceContracts([...merged, ...localOnly])
     remote.forEach((c) => {
+      if (queue[c.id]) {
+        setStatus(c.id, {
+          state: 'error',
+          error: 'Pending sync',
+          at: Date.now(),
+        })
+        return
+      }
       setStatus(c.id, { state: 'synced', at: Date.now() })
     })
     localOnly.forEach((c) => {
@@ -683,8 +790,10 @@ export async function refreshContracts(): Promise<{
         at: Date.now(),
       })
     })
+    setContractSyncCursor(null)
     return { contracts: getContracts() }
   } catch (e) {
+    // Keep the saved cursor so the next refresh resumes from here.
     return { contracts: getContracts(), error: errMsg(e) }
   }
 }

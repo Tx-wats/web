@@ -1,5 +1,5 @@
 import { apiFetch, isApiConfigured } from '@/lib/api'
-import { getAlerts } from '@/lib/storage'
+import { getAlerts, saveContracts } from '@/lib/storage'
 import { validateContractEntry } from '@/lib/importSchema'
 import { isValidFunctionName, sanitizeAdminFunctionNames } from '@/lib/soroban'
 import type { WatchedContract } from '@/types'
@@ -115,21 +115,124 @@ export function applyContractFilter(
 
 export { isApiConfigured }
 
-/**
- * Rejects the whole list if any entry fails validation, so callers keep the
- * local cache instead of replacing it with records that would later be dropped.
- */
-export async function listContracts(): Promise<WatchedContract[]> {
-  const body = await apiFetch<unknown>('/contracts')
-  if (!Array.isArray(body))
-    throw new Error('Invalid contracts response: expected an array')
-  return body.map((entry, index) => {
+/** Default page size requested from tx-watch-core. */
+export const CONTRACTS_PAGE_LIMIT = 500
+
+export interface ListContractsOptions {
+  /** Maximum number of contracts to fetch across all pages. */
+  limit?: number
+  /** Page size requested per request (defaults to CONTRACTS_PAGE_LIMIT). */
+  pageSize?: number
+  /** Cursor to resume from (opaque token returned by a previous page). */
+  cursor?: string
+  /** Called after each page is validated and persisted locally. */
+  onPage?: (page: WatchedContract[], cursor: string | null) => void
+}
+
+export interface ListContractsResult {
+  contracts: WatchedContract[]
+  /** Cursor for the next page, or null when the last page was reached. */
+  nextCursor: string | null
+  /** True when the loop stopped because the local limit was reached. */
+  truncated: boolean
+}
+
+interface ContractsPageResponse {
+  contracts: unknown[]
+  nextCursor: string | null
+}
+
+function parseContractsPage(body: unknown): ContractsPageResponse {
+  // Accept either a bare array (legacy) or a paginated envelope.
+  if (Array.isArray(body)) {
+    return { contracts: body, nextCursor: null }
+  }
+  if (body && typeof body === 'object') {
+    const record = body as Record<string, unknown>
+    const items = record.contracts ?? record.items ?? record.data
+    if (Array.isArray(items)) {
+      const rawCursor =
+        record.nextCursor ?? record.next_cursor ?? record.cursor ?? null
+      const nextCursor =
+        typeof rawCursor === 'string' && rawCursor.length > 0
+          ? rawCursor
+          : null
+      return { contracts: items, nextCursor }
+    }
+  }
+  throw new Error('Invalid contracts response: expected an array or page')
+}
+
+function validateContractsPage(entries: unknown[]): WatchedContract[] {
+  return entries.map((entry, index) => {
     const result = validateContractEntry(entry)
     if (typeof result === 'string') {
       throw new Error(`Invalid contracts response: entry ${index}: ${result}`)
     }
     return result
   })
+}
+
+/**
+ * Fetch contracts page by page, persisting each validated page locally as it
+ * arrives so progress survives a failure mid-load. Stops when the local limit
+ * is reached or the server reports no further pages.
+ */
+export async function listContractsPaginated(
+  options: ListContractsOptions = {}
+): Promise<ListContractsResult> {
+  const limit = options.limit ?? Number.POSITIVE_INFINITY
+  const pageSize = options.pageSize ?? CONTRACTS_PAGE_LIMIT
+  const collected: WatchedContract[] = []
+  let cursor: string | null = options.cursor ?? null
+  let truncated = false
+
+  for (;;) {
+    const params = new URLSearchParams()
+    params.set('limit', String(pageSize))
+    if (cursor) params.set('cursor', cursor)
+
+    const body = await apiFetch<unknown>(`/contracts?${params.toString()}`)
+    const page = parseContractsPage(body)
+    const validated = validateContractsPage(page.contracts)
+
+    if (validated.length > 0) {
+      collected.push(...validated)
+      // Persist incrementally so a later failure keeps earlier progress.
+      try {
+        saveContracts(collected)
+      } catch {
+        // storage may be unavailable in some environments; keep going
+      }
+    }
+
+    options.onPage?.(validated, page.nextCursor)
+
+    if (collected.length >= limit) {
+      truncated = true
+      cursor = page.nextCursor
+      break
+    }
+    if (!page.nextCursor || validated.length === 0) {
+      cursor = null
+      break
+    }
+    cursor = page.nextCursor
+  }
+
+  return { contracts: collected, nextCursor: cursor, truncated }
+}
+
+/**
+ * Rejects the whole list if any entry fails validation, so callers keep the
+ * local cache instead of replacing it with records that would later be dropped.
+ * Pages through results until the local limit or the last contract is reached.
+ */
+export async function listContracts(
+  options: ListContractsOptions = {}
+): Promise<WatchedContract[]> {
+  const { contracts } = await listContractsPaginated(options)
+  return contracts
 }
 
 /**

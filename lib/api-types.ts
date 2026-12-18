@@ -20,6 +20,8 @@ export type AlertRule = {
   threshold_xlm?: number
   function_name?: string
   function_names?: string[]
+  asset?: string
+  decimals?: number
 }
 
 export type WatchedContract = {
@@ -30,6 +32,10 @@ export type WatchedContract = {
   rules: AlertRule[]
   webhook_url: string
   webhook_secret?: string
+  webhook_format?: string
+  webhook_headers?: Record<string, string>
+  previous_webhook_secret?: string
+  previous_webhook_secret_expires_at?: number
   enabled?: boolean
   created_at: number
   updated_at: number
@@ -50,11 +56,18 @@ export type AlertPayload = {
   timestamp: number
   horizon_link: string
   is_test?: boolean
+  delivery_status?: string
 }
 
 export type ErrorBody = {
   message?: string
   error?: string
+}
+
+export type AuthMe = {
+  address: string
+  network?: Network
+  authenticated?: boolean
 }
 
 export type ApiSchemas = {
@@ -65,4 +78,5 @@ export type ApiSchemas = {
   AlertEnvelope: AlertEnvelope
   AlertPayload: AlertPayload
   ErrorBody: ErrorBody
+  AuthMe: AuthMe
 }

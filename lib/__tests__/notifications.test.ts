@@ -160,4 +160,96 @@ describe('notifications', () => {
       Reflect.deleteProperty(navigator, 'permissions')
     }
   })
+
+  it('includes the network name in immediate notifications', async () => {
+    mockNotification('default', 'granted')
+    await enableNotifications()
+    ;(ctor as unknown as { permission: string }).permission = 'granted'
+
+    expect(
+      notifyNewAlerts([alert('a')], 'L', '/contracts/1', 1000, 'testnet')
+    ).toBe(true)
+    expect(ctor.mock.calls[0][0]).toContain('testnet')
+
+    expect(
+      notifyNewAlerts([alert('b')], 'L', '/contracts/1', 1000 + NOTIFY_THROTTLE_MS, 'futurenet')
+    ).toBe(true)
+    expect(ctor.mock.calls[1][0]).toContain('futurenet')
+  })
+
+  it('keeps the network name for alerts flushed after the cooldown', async () => {
+    vi.useFakeTimers({ now: 1000 })
+    mockNotification('default', 'granted')
+    await enableNotifications()
+    ;(ctor as unknown as { permission: string }).permission = 'granted'
+
+    expect(
+      notifyNewAlerts([alert('a')], 'A', '/contracts/a', undefined, 'testnet')
+    ).toBe(true)
+    expect(
+      notifyNewAlerts([alert('b')], 'A', '/contracts/a', undefined, 'testnet')
+    ).toBe(false)
+    expect(ctor).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      vi.advanceTimersByTime(NOTIFY_THROTTLE_MS)
+    })
+
+    expect(ctor).toHaveBeenCalledTimes(2)
+    expect(ctor.mock.calls[1][0]).toContain('testnet')
+  })
+
+  it('keeps the futurenet network name for flushed alerts', async () => {
+    vi.useFakeTimers({ now: 1000 })
+    mockNotification('default', 'granted')
+    await enableNotifications()
+    ;(ctor as unknown as { permission: string }).permission = 'granted'
+
+    expect(
+      notifyNewAlerts([alert('a')], 'A', '/contracts/a', undefined, 'futurenet')
+    ).toBe(true)
+    expect(
+      notifyNewAlerts([alert('b')], 'A', '/contracts/a', undefined, 'futurenet')
+    ).toBe(false)
+
+    act(() => {
+      vi.advanceTimersByTime(NOTIFY_THROTTLE_MS)
+    })
+
+    expect(ctor).toHaveBeenCalledTimes(2)
+    expect(ctor.mock.calls[1][0]).toContain('futurenet')
+  })
+
+  it('enables the toggle when permission is granted', async () => {
+    mockNotification('default', 'granted')
+    render(createElement(NotificationToggle))
+    const checkbox = await screen.findByRole('checkbox')
+    fireEvent.click(checkbox)
+
+    await waitFor(() => expect(checkbox).toBeChecked())
+    expect(checkbox).not.toBeDisabled()
+  })
+
+  it('disables the toggle when permission is denied', async () => {
+    mockNotification('default', 'denied')
+    render(createElement(NotificationToggle))
+    const checkbox = await screen.findByRole('checkbox')
+    fireEvent.click(checkbox)
+
+    await waitFor(() => expect(checkbox).toBeDisabled())
+    expect(screen.getByText('Permission denied')).toBeInTheDocument()
+  })
+
+  it('keeps the toggle usable and shows a hint when the prompt is dismissed', async () => {
+    mockNotification('default', 'default')
+    render(createElement(NotificationToggle))
+    const checkbox = await screen.findByRole('checkbox')
+    fireEvent.click(checkbox)
+
+    await waitFor(() =>
+      expect(screen.getByText(/permission/i)).toBeInTheDocument()
+    )
+    expect(checkbox).not.toBeDisabled()
+    expect(checkbox).not.toBeChecked()
+  })
 })

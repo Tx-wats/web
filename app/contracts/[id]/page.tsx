@@ -126,7 +126,8 @@ export default function ContractDetailPage({
       notifyNewAlerts(
         fresh,
         contract?.label ?? params.id,
-        `/contracts/${params.id}`
+        `/contracts/${params.id}`,
+        contract?.network
       )
     }
   )

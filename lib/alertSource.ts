@@ -5,43 +5,83 @@ import type { AlertEnvelope } from '@/lib/api-types'
 
 /**
  * Assumed tx-watch-core contract (not verified against a live core):
- *   GET {NEXT_PUBLIC_API_URL}/alerts?contract_id=<id>&network=<net>[&since=<ms>]
- * responding with either `AlertPayload[]` or `{ alerts: AlertPayload[] }`,
+ *   GET {NEXT_PUBLIC_API_URL}/alerts?contract_id=<id>&network=<net>[&since=<ms>][&limit=<n>][&cursor=<token>]
+ * responding with either `AlertPayload[]` or
+ * `{ alerts: AlertPayload[], next_cursor?: string | null }`,
  * where `timestamp` is epoch milliseconds. Polling is used (no SSE/WebSocket).
+ *
+ * `since` is inclusive and the core may return alerts in any order, so the
+ * caller asks for a short overlap window and relies on local deduplication.
  */
 export interface FetchAlertsOptions {
   since?: number
+  limit?: number
+  cursor?: string
   signal?: AbortSignal
+}
+
+export interface FetchAlertsPage {
+  alerts: AlertPayload[]
+  nextCursor?: string
 }
 
 export const ALERT_POLL_INTERVAL_MS = 30000
 /** Upper bound for the polling interval while the core keeps failing. */
 export const ALERT_POLL_MAX_INTERVAL_MS = 5 * 60 * 1000
+/**
+ * Overlap subtracted from the `since` cursor so alerts the core records late
+ * (e.g. after catching up with the ledger) are still fetched. Duplicates are
+ * dropped by `filterNewAlerts`.
+ */
+export const ALERT_SINCE_OVERLAP_MS = 5 * 60 * 1000
+/** Page size requested from the core when loading alert histories. */
+export const ALERT_PAGE_LIMIT = 200
+/** Local cap on stored alerts per contract (newest are kept). */
+export const MAX_LOCAL_ALERTS = 500
 
-export async function fetchAlerts(
+export async function fetchAlertsPage(
   contractId: string,
   network: Network | string,
-  { since, signal }: FetchAlertsOptions = {}
-): Promise<AlertPayload[]> {
+  { since, limit, cursor, signal }: FetchAlertsOptions = {}
+): Promise<FetchAlertsPage> {
   const qs = new URLSearchParams({
     contract_id: contractId,
     network: String(network),
   })
   if (since !== undefined) qs.set('since', String(since))
+  if (limit !== undefined) qs.set('limit', String(limit))
+  if (cursor !== undefined) qs.set('cursor', cursor)
   const body = await apiFetch<unknown>(`/alerts?${qs.toString()}`, { signal })
-  if (!body) return []
+  if (!body) return { alerts: [] }
   const list = Array.isArray(body)
     ? body
     : ((body as AlertEnvelope).alerts ?? [])
   if (!Array.isArray(list))
     throw new Error('Invalid alerts response: expected an array of alerts')
-  return list.map((entry, index) => {
+  const alerts = list.map((entry, index) => {
     const result = validateAlertPayload(entry)
     if (typeof result === 'string') {
       throw new Error(`Invalid alerts response: entry ${index}: ${result}`)
     }
     return result
   })
+  const rawCursor = Array.isArray(body)
+    ? undefined
+    : (body as AlertEnvelope).next_cursor
+  const nextCursor =
+    typeof rawCursor === 'string' && rawCursor.length > 0
+      ? rawCursor
+      : undefined
+  return { alerts, nextCursor }
+}
+
+export async function fetchAlerts(
+  contractId: string,
+  network: Network | string,
+  opts: FetchAlertsOptions = {}
+): Promise<AlertPayload[]> {
+  const { alerts } = await fetchAlertsPage(contractId, network, opts)
+  return alerts
 }
 
 /**
@@ -137,6 +177,12 @@ export function getLatestAlertTimestamps(
 /**
  * Fetch alerts from core and merge new ones into the local cache.
  * Returns the newly added alerts (oldest first).
+ *
+ * The `since` cursor is pulled back by `ALERT_SINCE_OVERLAP_MS` so alerts the
+ * core records out of order are not missed; duplicates are filtered locally.
+ * When the core returns a `next_cursor`, pages are fetched until the local
+ * limit or the last known alert is reached, and each page is persisted as it
+ * arrives so an interrupted load resumes from the saved cursor.
  */
 export async function syncAlerts(
   contractId: string,
@@ -144,15 +190,56 @@ export async function syncAlerts(
   opts: FetchAlertsOptions = {}
 ): Promise<AlertPayload[]> {
   const local = getAlerts(contractId)
+  const latestLocal = local.length
+    ? Math.max(...local.map((a) => a.timestamp))
+    : undefined
   const since =
     opts.since ??
-    (local.length ? Math.max(...local.map((a) => a.timestamp)) : undefined)
-  const fetched = await fetchAlerts(contractId, network, { ...opts, since })
-  const fresh = filterNewAlerts(local, fetched).sort(
-    (a, b) => a.timestamp - b.timestamp
+    (latestLocal !== undefined
+      ? Math.max(0, latestLocal - ALERT_SINCE_OVERLAP_MS)
+      : undefined)
+
+  const added: AlertPayload[] = []
+  const seen = new Set(local.map(alertKey))
+  let cursor = opts.cursor
+  let pages = 0
+  const maxPages = Math.max(
+    1,
+    Math.ceil(MAX_LOCAL_ALERTS / (opts.limit ?? ALERT_PAGE_LIMIT)) + 1
   )
-  fresh.forEach((a) => addAlert(a))
-  return fresh
+
+  while (pages < maxPages) {
+    const page = await fetchAlertsPage(contractId, network, {
+      ...opts,
+      since,
+      cursor,
+    })
+    pages += 1
+    const fresh = filterNewAlerts(local, page.alerts)
+      .filter((a) => {
+        const k = alertKey(a)
+        if (seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      .sort((a, b) => a.timestamp - b.timestamp)
+    // Persist each page immediately so progress survives a failure.
+    fresh.forEach((a) => addAlert(a))
+    added.push(...fresh)
+
+    if (!page.nextCursor) break
+    if (added.length >= MAX_LOCAL_ALERTS) break
+    if (
+      latestLocal !== undefined &&
+      page.alerts.length > 0 &&
+      page.alerts.every((a) => a.timestamp <= latestLocal)
+    ) {
+      break
+    }
+    cursor = page.nextCursor
+  }
+
+  return added.sort((a, b) => a.timestamp - b.timestamp)
 }
 
 export interface AlertPollHandlers {
