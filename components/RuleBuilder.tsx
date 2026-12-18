@@ -94,12 +94,15 @@ interface RuleBuilderProps {
     rules: AlertRule[],
     action: 'add' | 'update' | 'remove'
   ) => void
+  /** Optional callback fired when the user has unfinished rule input or is editing a rule. */
+  onDraftStateChange?: (hasUnfinishedRule: boolean, isEditing: boolean) => void
 }
 
 export default function RuleBuilder({
   rules,
   onChange,
   onRulesChanged,
+  onDraftStateChange,
 }: RuleBuilderProps) {
   const idPrefix = useId()
   // Draft fields are held as raw text per type, so switching type never leaves stale fields.
@@ -113,6 +116,20 @@ export default function RuleBuilder({
   const [error, setError] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
   const [showPresets, setShowPresets] = useState(false)
+
+  const isEditing = editingIndex !== null
+  const hasTypedDraft =
+    (draftType === 'LargeTransfer' &&
+      (thresholdText.trim() !== '' ||
+        assetText.trim() !== 'XLM' ||
+        decimalsText.trim() !== '')) ||
+    (draftType === 'FunctionCalled' && functionName.trim() !== '') ||
+    (draftType === 'AdminFunctionCalled' && functionNamesText.trim() !== '')
+  const hasUnfinishedRule = isEditing || hasTypedDraft
+
+  useEffect(() => {
+    onDraftStateChange?.(hasUnfinishedRule, isEditing)
+  }, [hasUnfinishedRule, isEditing, onDraftStateChange])
   const thresholdInputRef = useRef<HTMLInputElement>(null)
   const functionNameInputRef = useRef<HTMLInputElement>(null)
   const functionNamesInputRef = useRef<HTMLInputElement>(null)
@@ -309,6 +326,12 @@ export default function RuleBuilder({
     }
   }
 
+  function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    addRule()
+  }
+
   function applyPreset(presetRules: AlertRule[]) {
     setShowPresets(false)
     presetsButtonRef.current?.focus()
@@ -470,6 +493,7 @@ export default function RuleBuilder({
                 setThresholdText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
             {hasThresholdHint && (
@@ -494,6 +518,7 @@ export default function RuleBuilder({
                 setAssetText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
             <datalist id={`${idPrefix}-asset-options`}>
@@ -513,6 +538,7 @@ export default function RuleBuilder({
                   setDecimalsText(e.target.value)
                   clearMessages()
                 }}
+                onKeyDown={handleFieldKeyDown}
                 className="mt-2 w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
               />
             )}
@@ -539,6 +565,7 @@ export default function RuleBuilder({
                 setFunctionName(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -565,6 +592,7 @@ export default function RuleBuilder({
                 setFunctionNamesText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
