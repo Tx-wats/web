@@ -293,7 +293,14 @@ export default function ContractDetailPage({
       setRulesError('Add at least one rule')
       return
     }
-    const updated = { ...contract!, rules: editedRules, updated_at: Date.now() }
+    const latest = getContract(params.id) ?? contract!
+    if (JSON.stringify(latest.rules) !== JSON.stringify(contract!.rules)) {
+      showToast(
+        'Rules were updated elsewhere since you opened this form; saving your changes.',
+        'info'
+      )
+    }
+    const updated = { ...latest, rules: editedRules, updated_at: Date.now() }
     if (!(await persist(updated, 'rules'))) {
       if (!conflict) {
         setRulesError(
@@ -311,17 +318,19 @@ export default function ContractDetailPage({
   }
 
   async function toggleRule(index: number) {
-    const rules = contract!.rules.map((r, i) =>
+    const latest = getContract(params.id) ?? contract!
+    const rules = latest.rules.map((r, i) =>
       i === index ? { ...r, enabled: !isRuleEnabled(r) } : r
     )
-    const updated = { ...contract!, rules, updated_at: Date.now() }
+    const updated = { ...latest, rules, updated_at: Date.now() }
     if (await persist(updated, 'toggle')) setContract(updated)
   }
 
   async function toggleContractPause() {
-    const isEnabled = contract?.enabled ?? true
+    const latest = getContract(params.id) ?? contract!
+    const isEnabled = latest.enabled ?? true
     const updated = {
-      ...contract!,
+      ...latest,
       enabled: !isEnabled,
       updated_at: Date.now(),
     }
@@ -431,8 +440,24 @@ export default function ContractDetailPage({
       }
     }
 
+    const latest = getContract(params.id) ?? contract!
+    const metadataChangedElsewhere =
+      latest.label !== contract!.label ||
+      latest.webhook_url !== contract!.webhook_url ||
+      latest.network !== contract!.network ||
+      latest.webhook_secret !== contract!.webhook_secret ||
+      JSON.stringify(latest.webhook_headers) !==
+        JSON.stringify(contract!.webhook_headers) ||
+      latest.webhook_format !== contract!.webhook_format
+    if (metadataChangedElsewhere) {
+      showToast(
+        'Contract details were updated elsewhere since you opened this form; saving your changes.',
+        'info'
+      )
+    }
+
     const updated: WatchedContract = {
-      ...contract!,
+      ...latest,
       label: trimmedLabel,
       webhook_url: trimmedWebhookUrl,
       network: editedNetwork,

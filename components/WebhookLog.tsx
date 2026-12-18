@@ -292,6 +292,7 @@ export default function WebhookLog({
       {/* Filter Controls */}
       <div className="flex flex-wrap gap-2">
         <button
+          aria-pressed={selectedFilter === null}
           onClick={() => setSelectedFilter(null)}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
             selectedFilter === null
@@ -304,6 +305,7 @@ export default function WebhookLog({
         {presentRuleTypes.map((type) => (
           <button
             key={type}
+            aria-pressed={selectedFilter === type}
             onClick={() => setSelectedFilter(type)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               selectedFilter === type
