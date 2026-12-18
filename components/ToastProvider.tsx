@@ -27,6 +27,7 @@ const MAX_TOASTS = 3
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<QueuedToast[]>([])
   const nextId = useRef(0)
+  const regionRef = useRef<HTMLDivElement>(null)
 
   const showToast = useCallback(
     (message: string, type: ToastType, options: ToastOptions = {}) => {
@@ -36,27 +37,63 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     []
   )
 
+  const removeToast = useCallback((id: number) => {
+    const activeElement = document.activeElement
+    const toastElement = activeElement?.closest('[data-toast-id]')
+    const focusedToastId = toastElement
+      ? Number(toastElement.getAttribute('data-toast-id'))
+      : null
+
+    setToasts((current) => {
+      const remaining = current.filter((item) => item.id !== id)
+
+      if (focusedToastId === id) {
+        // Restore focus after the toast is removed from the DOM.
+        requestAnimationFrame(() => {
+          const nextToast = regionRef.current?.querySelector<HTMLElement>(
+            '[data-toast-id]'
+          )
+          if (nextToast) {
+            nextToast.focus()
+          } else {
+            regionRef.current?.focus()
+          }
+        })
+      }
+
+      return remaining
+    })
+  }, [])
+
   const value = useMemo(() => ({ showToast }), [showToast])
 
   return (
     <ToastContext.Provider value={value}>
       {children}
       <div
+        ref={regionRef}
         role="region"
         aria-label="Notifications"
-        className="fixed right-4 z-[100] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-3 sm:right-6"
+        tabIndex={-1}
+        className="fixed right-4 z-[100] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-3 outline-none sm:right-6"
         style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)' }}
       >
-        {toasts.map(({ id, ...toast }) => (
-          <div key={id} className="pointer-events-auto">
-            <Toast
-              {...toast}
-              onClose={() =>
-                setToasts((current) => current.filter((item) => item.id !== id))
-              }
-            />
-          </div>
-        ))}
+        {toasts.map(({ id, ...toast }) => {
+          const hasAction = Boolean(toast.action)
+          const isError = toast.type === 'error'
+          const duration =
+            toast.duration ?? (isError || hasAction ? 0 : undefined)
+
+          return (
+            <div key={id} data-toast-id={id} className="pointer-events-auto">
+              <Toast
+                {...toast}
+                duration={duration}
+                onClose={() => removeToast(id)}
+              />
+            </div>
+          )
+        })}
       </div>
     </ToastContext.Provider>
   )

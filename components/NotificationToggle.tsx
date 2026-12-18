@@ -12,6 +12,7 @@ export default function NotificationToggle() {
   const [supported, setSupported] = useState(false)
   const [on, setOn] = useState(false)
   const [denied, setDenied] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -54,7 +55,9 @@ export default function NotificationToggle() {
     }
     const ok = await enableNotifications()
     setOn(ok)
-    setDenied(!ok)
+    const blocked = Notification.permission === 'denied'
+    setDenied(blocked)
+    setDismissed(!ok && !blocked)
   }
 
   return (
@@ -72,6 +75,11 @@ export default function NotificationToggle() {
         <p className="text-xs text-red-400">
           Notifications are blocked. To re-enable them, open your browser
           settings for this site and allow notifications, then reload the page.
+        </p>
+      )}
+      {dismissed && !denied && (
+        <p className="text-xs text-zinc-400">
+          Notification permission was dismissed. You can try again.
         </p>
       )}
     </div>
