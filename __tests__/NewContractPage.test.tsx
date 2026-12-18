@@ -184,3 +184,53 @@ describe('NewContractPage save flow', () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 })
+
+describe('NewContractPage draft and duplicate', () => {
+  it('restores webhook_format and header names without values from a draft and shows a notice', () => {
+    sessionStorage.setItem(
+      'txwatch_new_contract_draft',
+      JSON.stringify({
+        label: 'Draft Contract',
+        contract_id: CONTRACT_ID,
+        network: 'testnet',
+        webhook_url: WEBHOOK_URL,
+        webhook_format: 'slack',
+        webhook_header_names: ['Authorization', 'X-Custom-Header'],
+        rules: [],
+      })
+    )
+
+    render(<NewContractPage />)
+    fireEvent.click(screen.getByRole('button', { name: /restore draft/i }))
+
+    expect(
+      screen.getByText(/Re-enter your webhook secret and custom header values \(Authorization, X-Custom-Header\)\./i)
+    ).toBeInTheDocument()
+    const formatSelect = screen.getByLabelText(/payload format/i) as HTMLSelectElement
+    expect(formatSelect.value).toBe('slack')
+    expect(screen.getByDisplayValue('Authorization')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('X-Custom-Header')).toBeInTheDocument()
+  })
+
+  it('restores webhook_format and header names without values from a duplicate and shows a notice', () => {
+    sessionStorage.setItem(
+      'txwatch_duplicate_contract',
+      JSON.stringify({
+        label: 'My Contract (copy)',
+        webhook_url: WEBHOOK_URL,
+        webhook_format: 'discord',
+        webhook_header_names: ['X-Api-Key'],
+        rules: [],
+      })
+    )
+
+    render(<NewContractPage />)
+
+    expect(
+      screen.getByText(/Re-enter your webhook secret and custom header values \(X-Api-Key\)\./i)
+    ).toBeInTheDocument()
+    const formatSelect = screen.getByLabelText(/payload format/i) as HTMLSelectElement
+    expect(formatSelect.value).toBe('discord')
+    expect(screen.getByDisplayValue('X-Api-Key')).toBeInTheDocument()
+  })
+})

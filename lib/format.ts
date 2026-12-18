@@ -121,8 +121,7 @@ export function formatThresholdXlm(value: number): string {
 export function formatRuleSummary(rule: AlertRule): string {
   switch (rule.type) {
     case 'LargeTransfer':
-      return `> ${formatThresholdXlm(rule.threshold_xlm)} XLM`
-      return `> ${rule.threshold_xlm.toLocaleString()} ${largeTransferAssetLabel(rule)}`
+      return `> ${formatThresholdXlm(rule.threshold_xlm)} ${largeTransferAssetLabel(rule)}`
     case 'FunctionCalled':
       return rule.function_name || 'function'
     case 'AdminFunctionCalled':

@@ -139,6 +139,8 @@ export default function NewContractPage() {
     contractId.trim() ||
     webhookUrl.trim() ||
     webhookSecret.trim() ||
+    webhookFormat !== 'json' ||
+    Object.keys(webhookHeaders).length > 0 ||
     rules.length > 0
   )
 
@@ -151,6 +153,7 @@ export default function NewContractPage() {
   useEffect(() => {
     if (isDirty && !saving) {
       const timer = setTimeout(() => {
+        const headerNames = Object.keys(webhookHeaders)
         sessionStorage.setItem(
           DRAFT_KEY,
           JSON.stringify({
@@ -158,13 +161,27 @@ export default function NewContractPage() {
             contract_id: contractId,
             network,
             webhook_url: webhookUrl,
+            webhook_format: webhookFormat,
+            ...(headerNames.length > 0
+              ? { webhook_header_names: headerNames }
+              : {}),
             rules,
           })
         )
       }, 500)
       return () => clearTimeout(timer)
     }
-  }, [label, contractId, network, webhookUrl, rules, isDirty, saving])
+  }, [
+    label,
+    contractId,
+    network,
+    webhookUrl,
+    webhookFormat,
+    webhookHeaders,
+    rules,
+    isDirty,
+    saving,
+  ])
 
   function restoreDraft() {
     try {
@@ -186,7 +203,30 @@ export default function NewContractPage() {
       setWebhookUrl(
         typeof draft.webhook_url === 'string' ? draft.webhook_url : ''
       )
+      if (
+        draft.webhook_format === 'json' ||
+        draft.webhook_format === 'slack' ||
+        draft.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(draft.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(draft.webhook_header_names)
+        ? draft.webhook_header_names.filter(
+            (n: unknown): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
       setRules(parsedRules as AlertRule[])
+      setPrefillNotice(
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.'
+      )
     } catch {
       sessionStorage.removeItem(DRAFT_KEY)
       setPrefillNotice(
@@ -202,6 +242,9 @@ export default function NewContractPage() {
     setLabel('')
     setContractId('')
     setWebhookUrl('')
+    setWebhookFormat('json')
+    setFormatTouched(false)
+    setWebhookHeaders({})
     setRules([])
     setErrors({})
   }
@@ -283,10 +326,35 @@ export default function NewContractPage() {
       const data = JSON.parse(raw) as {
         label?: string
         webhook_url?: string
+        webhook_format?: string
+        webhook_header_names?: unknown
         rules?: AlertRule[]
       }
       if (typeof data.label === 'string') setLabel(data.label)
       if (typeof data.webhook_url === 'string') setWebhookUrl(data.webhook_url)
+      if (
+        data.webhook_format === 'json' ||
+        data.webhook_format === 'slack' ||
+        data.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(data.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(data.webhook_header_names)
+        ? data.webhook_header_names.filter(
+            (n): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
+      const notices: string[] = [
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.',
+      ]
       if (Array.isArray(data.rules)) {
         const validRules: AlertRule[] = []
         let dropped = 0
@@ -300,11 +368,12 @@ export default function NewContractPage() {
         }
         setRules(validRules)
         if (dropped > 0) {
-          setPrefillNotice(
+          notices.push(
             `Skipped ${dropped} invalid rule${dropped === 1 ? '' : 's'} from the duplicated contract.`
           )
         }
       }
+      setPrefillNotice(notices.join(' '))
     } catch {
       // ignore malformed pre-fill data
     }
