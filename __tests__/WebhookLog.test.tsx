@@ -339,3 +339,19 @@ describe('toWebhookEntry delivery status', () => {
     expect(toWebhookEntry(baseAlert).status).toBeUndefined()
   })
 })
+
+describe('WebhookLog rule filter accessibility', () => {
+  it('sets aria-pressed on rule filter buttons', () => {
+    render(<WebhookLog alerts={[baseAlert]} />)
+
+    const allRulesBtn = screen.getByRole('button', { name: /All Rules/i })
+    expect(allRulesBtn).toHaveAttribute('aria-pressed', 'true')
+
+    const ruleBtn = screen.getByRole('button', { name: /Large Transfer/i })
+    expect(ruleBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(ruleBtn)
+    expect(ruleBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(allRulesBtn).toHaveAttribute('aria-pressed', 'false')
+  })
+})
