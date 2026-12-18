@@ -40,15 +40,35 @@ paths:
       tags: [contracts]
       summary: List the caller's watched contracts
       operationId: listContracts
+      description: |
+        Returns the caller's watched contracts. The response is paginated:
+        pass `limit` to bound the page size and follow `next_cursor` (or the
+        `X-Next-Cursor` header) until it is absent to load every contract.
+        Cores that do not implement pagination may return a bare array; the
+        client treats that as a single, complete page.
+      parameters:
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
       responses:
         '200':
-          description: The caller's watched contracts.
+          description: |
+            The caller's watched contracts. Either a bare array (legacy cores,
+            single complete page) or a page envelope carrying `next_cursor`.
+          headers:
+            X-Next-Cursor:
+              description: Opaque cursor for the next page; absent on the last page.
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/WatchedContract'
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/WatchedContract'
+                  - $ref: '#/components/schemas/ContractPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '429':
@@ -131,13 +151,39 @@ paths:
         responds with either a bare array or an envelope object; both are
         accepted by the client. `since` is epoch milliseconds and, when given,
         restricts the response to alerts at or after that instant.
+
+        **Late-arriving alerts.** The core may record a transaction after it
+        has caught up with the ledger, so an alert's `timestamp` can be older
+        than the newest alert already delivered. To guarantee such alerts are
+        not missed, the poller asks for a short overlap (five minutes) before
+        the newest cached timestamp and relies on the client's duplicate check
+        to discard alerts it has already stored. Cores may additionally expose
+        a storage cursor (`cursor`), which is based on when the core stored
+        the alert rather than on the transaction timestamp and therefore
+        never skips late-arriving records.
+
+        **Pagination.** Responses are paginated: pass `limit` to bound the
+        page size and follow `next_cursor` (or the `X-Next-Cursor` header)
+        until it is absent. The client fetches pages until its local limit or
+        the last known alert is reached and persists each page so progress
+        survives an interrupted load.
       parameters:
         - $ref: '#/components/parameters/ContractIdQuery'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/SinceQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
       responses:
         '200':
-          description: The alerts for the contract, oldest first.
+          description: |
+            The alerts for the contract, oldest first. Either a bare array
+            (legacy cores, single complete page) or an envelope carrying
+            `next_cursor`.
+          headers:
+            X-Next-Cursor:
+              description: Opaque cursor for the next page; absent on the last page.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -146,6 +192,30 @@ paths:
                     items:
                       $ref: '#/components/schemas/AlertPayload'
                   - $ref: '#/components/schemas/AlertEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Describe the credential in use
+      operationId: getCurrentUser
+      description: |
+        Used by `testApiConnection` to verify that the configured credential is
+        accepted by the core. Returns the identity the credential belongs to.
+      responses:
+        '200':
+          description: The credential's identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMe'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '429':
@@ -191,11 +261,38 @@ components:
       required: false
       description: |
         Epoch milliseconds. Only alerts with `timestamp >= since` are returned.
-        The poller sends the newest cached timestamp to fetch deltas.
+        The poller sends the newest cached timestamp minus a five-minute
+        overlap so alerts recorded late (e.g. after catching up with the
+        ledger) are still fetched; duplicates are discarded client-side.
       schema:
         type: integer
         format: int64
         minimum: 0
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: |
+        Maximum number of items to return in one page. Cores may cap the value;
+        the client follows `next_cursor` until it has enough items or reaches
+        the last known record.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 500
+        default: 100
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque pagination cursor returned as `next_cursor` by the previous
+        page. For `/alerts` the cursor is based on when the core stored the
+        alert, not on the transaction timestamp, so late-arriving alerts are
+        never skipped. Omit to start from the first page.
+      schema:
+        type: string
 
   responses:
     BadRequest:
@@ -308,6 +405,18 @@ components:
           description: Functions that trigger an `AdminFunctionCalled` rule.
           items:
             type: string
+        asset:
+          type: string
+          description: |
+            Asset code (or `native`) a `LargeTransfer` rule applies to. Absent
+            means the network's native asset.
+        decimals:
+          type: integer
+          description: |
+            Decimal places used to interpret `threshold_xlm` for non-native
+            assets. Absent means 7 (Stellar's native precision).
+          minimum: 0
+          maximum: 18
 
     WatchedContract:
       type: object
@@ -344,6 +453,27 @@ components:
         webhook_secret:
           type: string
           description: Optional HMAC-SHA256 secret used to sign webhook deliveries.
+        webhook_format:
+          type: string
+          description: Payload format used for webhook deliveries.
+          enum: [json, form, discord, slack]
+          default: json
+        webhook_headers:
+          type: object
+          description: Extra HTTP headers sent with every webhook delivery.
+          additionalProperties:
+            type: string
+        previous_webhook_secret:
+          type: string
+          description: |
+            The secret that was active before the most recent rotation. Kept so
+            in-flight deliveries signed with the old secret still verify.
+        previous_webhook_secret_expires_at:
+          type: integer
+          format: int64
+          description: |
+            Epoch milliseconds after which `previous_webhook_secret` is no
+            longer accepted. Absent means it does not expire.
         enabled:
           type: boolean
           description: Whether the contract is actively watched. Absent = true.
@@ -356,6 +486,19 @@ components:
           format: int64
           description: Last update time, epoch milliseconds.
 
+    ContractPage:
+      type: object
+      description: Paginated envelope for `GET /contracts`.
+      required: [contracts]
+      properties:
+        contracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchedContract'
+        next_cursor:
+          type: string
+          description: Opaque cursor for the next page; absent on the last page.
+
     AlertEnvelope:
       type: object
       description: Envelope form some cores return instead of a bare array.
@@ -365,6 +508,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AlertPayload'
+        next_cursor:
+          type: string
+          description: Opaque cursor for the next page; absent on the last page.
+
+    AlertDeliveryStatus:
+      type: string
+      description: Delivery state of an alert's webhook notification.
+      enum: [pending, delivered, failed, retrying]
+
+    AuthMe:
+      type: object
+      description: Identity of the credential used for the current request.
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: Stable identifier of the credential or owning account.
+        email:
+          type: string
+          description: Contact email associated with the credential, if any.
+        name:
+          type: string
+          description: Display name associated with the credential, if any.
+        scopes:
+          type: array
+          description: Permission scopes granted to the credential.
+          items:
+            type: string
 
     AlertPayload:
       type: object
@@ -410,6 +581,15 @@ components:
         is_test:
           type: boolean
           description: True for simulated (test) deliveries.
+        delivery_status:
+          $ref: '#/components/schemas/AlertDeliveryStatus'
+        stored_at:
+          type: integer
+          format: int64
+          description: |
+            When the core stored the alert, epoch milliseconds. May be later
+            than `timestamp` for late-arriving transactions; pagination
+            cursors are based on this value.
 
     ErrorBody:
       type: object

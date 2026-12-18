@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { startSyncRetries } from '@/lib/contractSync'
 
 const LOCK_NAME = 'contract-sync-retry-leader'
@@ -87,15 +87,29 @@ function electLeader(onBecomeLeader: () => void): () => void {
 
 /** Replays failed contract syncs on load, on reconnect and as backoff elapses (#253). */
 export default function SyncRetryRunner() {
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null)
+
   useEffect(() => {
     let stop: (() => void) | null = null
     const release = electLeader(() => {
-      stop = startSyncRetries()
+      stop = startSyncRetries({
+        onNextRetryChange: (timestamp) => setNextRetryAt(timestamp),
+      })
     })
     return () => {
       stop?.()
       release()
+      setNextRetryAt(null)
     }
   }, [])
-  return null
+
+  if (nextRetryAt === null) return null
+
+  const formatted = new Date(nextRetryAt).toLocaleTimeString()
+
+  return (
+    <span className="sync-retry-next" aria-live="polite">
+      Sync failing — next retry at {formatted}
+    </span>
+  )
 }

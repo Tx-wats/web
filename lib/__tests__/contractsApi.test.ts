@@ -64,6 +64,37 @@ describe('listContracts', () => {
     vi.mocked(apiFetch).mockResolvedValue({ contracts: coreContracts })
     await expect(listContracts()).rejects.toThrow(/expected an array/)
   })
+
+  it('follows cursors across several pages', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce({ items: [coreContracts[0]], next_cursor: 'page-2' })
+      .mockResolvedValueOnce({ items: [coreContracts[1]], next_cursor: null })
+
+    expect(await listContracts()).toEqual(coreContracts)
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toContain('/contracts')
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).not.toContain('cursor=')
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toContain('cursor=page-2')
+  })
+
+  it('stops when the server returns no next cursor', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      items: [coreContracts[0]],
+      next_cursor: null,
+    })
+
+    expect(await listContracts()).toEqual([coreContracts[0]])
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces an error when a later page fails', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce({ items: [coreContracts[0]], next_cursor: 'page-2' })
+      .mockRejectedValueOnce(new Error('Request timed out'))
+
+    await expect(listContracts()).rejects.toThrow('Request timed out')
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('refreshContracts with an invalid response', () => {
@@ -75,6 +106,17 @@ describe('refreshContracts with an invalid response', () => {
     ])
     const r = await refreshContracts()
     expect(r.error).toMatch(/Invalid contracts response: entry 0/)
+    expect(getContracts().map((c) => c.id)).toEqual(['c1'])
+  })
+
+  it('keeps the pages already fetched when pagination is interrupted', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce({ items: [coreContracts[0]], next_cursor: 'page-2' })
+      .mockRejectedValueOnce(new Error('Request timed out'))
+
+    const r = await refreshContracts()
+    expect(r.error).toMatch(/Request timed out/)
     expect(getContracts().map((c) => c.id)).toEqual(['c1'])
   })
 })

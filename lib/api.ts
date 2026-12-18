@@ -185,6 +185,111 @@ export async function testApiConnection(): Promise<void> {
   await apiFetch<unknown>('/auth/me', { timeoutMs: 8000 })
 }
 
+/** Query parameters for paginated list endpoints (`GET /alerts`, `GET /contracts`). */
+export interface ListPageParams {
+  /** Maximum number of items to return in this page. */
+  limit?: number
+  /** Opaque cursor returned by the previous page, to fetch the next one. */
+  cursor?: string
+}
+
+/** A single page of a paginated list response. */
+export interface ListPage<T> {
+  items: T[]
+  /** Cursor for the next page, or `null`/absent when this is the last page. */
+  next_cursor?: string | null
+}
+
+/** Build a query string from pagination parameters, omitting unset values. */
+export function buildListQuery(params: ListPageParams = {}): string {
+  const search = new URLSearchParams()
+  if (params.limit != null) search.set('limit', String(params.limit))
+  if (params.cursor) search.set('cursor', params.cursor)
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
+/**
+ * Normalise a paginated list response from the API. Accepts either the
+ * `{ items, next_cursor }` envelope or a bare array (legacy shape), so callers
+ * can always iterate pages uniformly.
+ */
+export function normalizeListPage<T>(body: unknown): ListPage<T> {
+  if (Array.isArray(body)) return { items: body as T[], next_cursor: null }
+  if (body && typeof body === 'object') {
+    const obj = body as Record<string, unknown>
+    const items = Array.isArray(obj.items)
+      ? (obj.items as T[])
+      : Array.isArray(obj.data)
+        ? (obj.data as T[])
+        : []
+    const next =
+      typeof obj.next_cursor === 'string'
+        ? obj.next_cursor
+        : typeof obj.nextCursor === 'string'
+          ? obj.nextCursor
+          : null
+    return { items, next_cursor: next }
+  }
+  return { items: [], next_cursor: null }
+}
+
+/** Fetch a single page of a paginated list endpoint. */
+export async function fetchListPage<T>(
+  path: string,
+  params: ListPageParams = {},
+  options?: RequestInit & { timeoutMs?: number }
+): Promise<ListPage<T>> {
+  const body = await apiFetch<unknown>(`${path}${buildListQuery(params)}`, options)
+  return normalizeListPage<T>(body)
+}
+
+export interface FetchAllPagesOptions<T> extends ListPageParams {
+  /** Stop once this many items have been collected. */
+  maxItems?: number
+  /** Called after each page is fetched, so progress can be persisted. */
+  onPage?: (page: ListPage<T>, collected: T[]) => void | Promise<void>
+  /** Stop paging once this predicate matches an item (e.g. last known alert). */
+  stopWhen?: (item: T) => boolean
+  /** Request options forwarded to each page request. */
+  requestOptions?: RequestInit & { timeoutMs?: number }
+}
+
+/**
+ * Fetch pages from a paginated list endpoint until the local limit, the last
+ * known item, or the end of the list is reached. Each page is handed to
+ * `onPage` as soon as it arrives so progress survives a later failure.
+ */
+export async function fetchAllPages<T>(
+  path: string,
+  options: FetchAllPagesOptions<T> = {}
+): Promise<T[]> {
+  const { maxItems, onPage, stopWhen, requestOptions, limit, cursor } = options
+  const collected: T[] = []
+  let nextCursor: string | null | undefined = cursor
+  const seenCursors = new Set<string>()
+
+  for (;;) {
+    const page = await fetchListPage<T>(
+      path,
+      { limit, cursor: nextCursor ?? undefined },
+      requestOptions
+    )
+    collected.push(...page.items)
+    await onPage?.(page, collected)
+
+    if (maxItems != null && collected.length >= maxItems) {
+      return collected.slice(0, maxItems)
+    }
+    if (stopWhen && page.items.some(stopWhen)) return collected
+
+    const next = page.next_cursor ?? null
+    if (!next || seenCursors.has(next)) return collected
+    seenCursors.add(next)
+    nextCursor = next
+  }
+}
+
 /** Result of a test webhook delivery: the HTTP status and whether it succeeded. */
 export interface TestWebhookResult {
   /** The receiver's HTTP status (not the proxy's). */

@@ -9,6 +9,8 @@ export interface AlertSyncState {
   live: boolean
   /** Epoch ms of the last successful sync. */
   lastSync: number | null
+  /** Epoch ms of the next scheduled retry, if the poller is backing off. */
+  nextRetry: number | null
   enabled: boolean
   /** Force an immediate poll cycle */
   syncNow: () => void
@@ -34,6 +36,7 @@ export function useAlertSync(
   const [state, setState] = useState<Omit<AlertSyncState, 'syncNow'>>({
     live: false,
     lastSync: null,
+    nextRetry: null,
     enabled: false,
   })
   const [pollTrigger, setPollTrigger] = useState(0)
@@ -46,25 +49,27 @@ export function useAlertSync(
   const syncNow = () => setPollTrigger(p => p + 1)
 
   useEffect(() => {
-    if (!contractId || !network || !isApiConfigured()) {
-      setState((s) => ({ ...s, live: false, enabled: false }))
     if (!contractId || !network || !isApiConfigured() || !contractEnabled) {
-      setState((s) => ({ ...s, enabled: false }))
+      setState((s) => ({ ...s, live: false, nextRetry: null, enabled: false }))
       return
     }
     setState((s) => ({ ...s, enabled: true }))
     const stop = startAlertPolling(contractId, network, {
       onSync: (fresh, at) => {
-        setState({ live: true, lastSync: at, enabled: true })
+        setState({ live: true, lastSync: at, nextRetry: null, enabled: true })
         if (fresh.length) onNewRef.current?.(fresh)
       },
-      onError: () => setState((s) => ({ ...s, live: false })),
+      onError: (_err, nextAllowedAt) =>
+        setState((s) => ({
+          ...s,
+          live: false,
+          nextRetry: typeof nextAllowedAt === 'number' ? nextAllowedAt : null,
+        })),
     })
     return () => {
       stop()
-      setState((s) => ({ ...s, live: false, enabled: false }))
+      setState((s) => ({ ...s, live: false, nextRetry: null, enabled: false }))
     }
-  }, [contractId, network, pollTrigger])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contractId, network, pollTrigger, contractEnabled])
 
@@ -87,6 +92,7 @@ export function useAlertSyncAll(
   const [state, setState] = useState<Omit<AlertSyncState, 'syncNow'>>({
     live: false,
     lastSync: null,
+    nextRetry: null,
     enabled: false,
   })
   const [pollTrigger, setPollTrigger] = useState(0)
@@ -106,10 +112,15 @@ export function useAlertSyncAll(
     const cleanups = contracts.map(({ id, network }) =>
       startAlertPolling(id, network, {
         onSync: (fresh, at) => {
-          setState({ live: true, lastSync: at, enabled: true })
+          setState({ live: true, lastSync: at, nextRetry: null, enabled: true })
           if (fresh.length) onNew?.(fresh, id, network)
         },
-        onError: () => setState((s) => ({ ...s, live: false })),
+        onError: (_err, nextAllowedAt) =>
+          setState((s) => ({
+            ...s,
+            live: false,
+            nextRetry: typeof nextAllowedAt === 'number' ? nextAllowedAt : null,
+          })),
       })
     )
 

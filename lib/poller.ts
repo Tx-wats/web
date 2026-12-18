@@ -15,16 +15,30 @@ export type Poller<T> = {
 };
 
 const DEFAULT_MAX_BACKOFF_MS = 5 * 60 * 1000;
+export const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-function parseRetryAfterMs(value: string | null): number | null {
-  if (!value) return null;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds)) {
-    return Math.max(0, seconds * 1000);
+export function clampRetryAfterMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0;
+  if (ms <= 0) return 0;
+  return Math.min(ms, MAX_RETRY_AFTER_MS, MAX_TIMER_DELAY_MS);
+}
+
+export function parseRetryAfterMs(value: string | number | null | undefined): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    return clampRetryAfterMs(value * 1000);
   }
-  const date = Date.parse(value);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    return clampRetryAfterMs(seconds * 1000);
+  }
+  const date = Date.parse(trimmed);
   if (!Number.isNaN(date)) {
-    return Math.max(0, date - Date.now());
+    return clampRetryAfterMs(date - Date.now());
   }
   return null;
 }
@@ -47,10 +61,11 @@ export function createPoller<T>(options: PollerOptions<T>): Poller<T> {
   function schedule(delayMs: number) {
     clearTimer();
     if (!running) return;
+    const safeDelay = Math.min(Math.max(0, delayMs), MAX_TIMER_DELAY_MS);
     timer = setTimeout(() => {
       timer = null;
       void run();
-    }, Math.max(0, delayMs));
+    }, safeDelay);
   }
 
   function backoffDelay(): number {
@@ -77,7 +92,7 @@ export function createPoller<T>(options: PollerOptions<T>): Poller<T> {
       failures += 1;
       const retryAfterMs = extractRetryAfterMs(error);
       const delay = retryAfterMs ?? backoffDelay();
-      nextAllowedAt = Date.now() + delay;
+      nextAllowedAt = Date.now() + Math.min(delay, MAX_TIMER_DELAY_MS);
       options.onError?.(error);
       schedule(delay);
     } finally {
@@ -122,9 +137,6 @@ function extractRetryAfterMs(error: unknown): number | null {
     response?: { headers?: { get?: (name: string) => string | null } };
   };
   if (maybe.retryAfter != null) {
-    if (typeof maybe.retryAfter === "number") {
-      return Math.max(0, maybe.retryAfter * 1000);
-    }
     return parseRetryAfterMs(maybe.retryAfter);
   }
   const headers = maybe.response?.headers ?? maybe.headers;

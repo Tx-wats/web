@@ -29,19 +29,50 @@ function contractKey(sub: AlertSubscription): string {
   return `${sub.contractId}:${sub.network}`;
 }
 
-function buildBatchUrl(subs: AlertSubscription[], since?: string): string {
+export interface AlertPageOptions {
+  /** Maximum number of alerts to request per page. */
+  limit?: number;
+  /** Opaque cursor returned by the previous page. */
+  cursor?: string;
+}
+
+export interface AlertPage {
+  alerts: AlertEvent[];
+  /** Cursor for the next page, or undefined when there are no more pages. */
+  nextCursor?: string;
+}
+
+/** Maximum number of alerts retained locally (newest first). */
+export const LOCAL_ALERT_LIMIT = 500;
+
+/** Default page size requested from the alerts API. */
+export const DEFAULT_PAGE_LIMIT = 100;
+
+function buildBatchUrl(
+  subs: AlertSubscription[],
+  since?: string,
+  page?: AlertPageOptions,
+): string {
   const contracts = subs.map(contractKey).join(",");
   const params = new URLSearchParams({ contracts });
   if (since) params.set("since", since);
+  if (page?.limit != null) params.set("limit", String(page.limit));
+  if (page?.cursor) params.set("cursor", page.cursor);
   return `/alerts?${params.toString()}`;
 }
 
-function buildSingleUrl(sub: AlertSubscription, since?: string): string {
+function buildSingleUrl(
+  sub: AlertSubscription,
+  since?: string,
+  page?: AlertPageOptions,
+): string {
   const params = new URLSearchParams({
     contract: sub.contractId,
     network: sub.network,
   });
   if (since) params.set("since", since);
+  if (page?.limit != null) params.set("limit", String(page.limit));
+  if (page?.cursor) params.set("cursor", page.cursor);
   return `/alerts?${params.toString()}`;
 }
 
@@ -51,6 +82,128 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     throw new Error(`Alert request failed (${res.status}): ${url}`);
   }
   return (await res.json()) as T;
+}
+
+function parsePage(payload: unknown): AlertPage {
+  if (Array.isArray(payload)) {
+    return { alerts: payload as AlertEvent[] };
+  }
+  if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    const alerts = Array.isArray(obj.alerts) ? (obj.alerts as AlertEvent[]) : [];
+    const nextCursor =
+      typeof obj.nextCursor === "string"
+        ? obj.nextCursor
+        : typeof obj.next_cursor === "string"
+          ? obj.next_cursor
+          : undefined;
+    return { alerts, nextCursor: nextCursor || undefined };
+  }
+  return { alerts: [] };
+}
+
+function alertKey(alert: AlertEvent): string {
+  return `${alert.contractId}:${alert.network}:${alert.id}`;
+}
+
+export interface FetchAlertsOptions {
+  since?: string;
+  signal?: AbortSignal;
+  /** Maximum alerts to retain locally (defaults to LOCAL_ALERT_LIMIT). */
+  localLimit?: number;
+  /** Page size requested per call (defaults to DEFAULT_PAGE_LIMIT). */
+  pageLimit?: number;
+  /**
+   * Called after each page is fetched so callers can persist progress and
+   * resume after a failure.
+   */
+  onPage?: (alerts: AlertEvent[], cursor: string | undefined) => void | Promise<void>;
+}
+
+/**
+ * Fetches alerts page by page using `limit` and `cursor` query parameters.
+ * Stops when the local retention limit is reached, when the last known alert
+ * (`since`) is reached, or when the server reports no further pages. Each page
+ * is handed to `onPage` as soon as it arrives so progress survives failures.
+ */
+export async function fetchAlertsPaged(
+  subs: AlertSubscription[],
+  options: FetchAlertsOptions = {},
+): Promise<AlertEvent[]> {
+  const {
+    since,
+    signal,
+    localLimit = LOCAL_ALERT_LIMIT,
+    pageLimit = DEFAULT_PAGE_LIMIT,
+    onPage,
+  } = options;
+
+  if (subs.length === 0 || localLimit <= 0) return [];
+
+  const collected: AlertEvent[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+
+  const appendPage = (alerts: AlertEvent[]) => {
+    const fresh: AlertEvent[] = [];
+    for (const alert of alerts) {
+      const key = alertKey(alert);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      fresh.push(alert);
+      collected.push(alert);
+      if (collected.length >= localLimit) break;
+    }
+    return fresh;
+  };
+
+  const reachedSince = (alerts: AlertEvent[]): boolean => {
+    if (!since) return false;
+    return alerts.some((a) => typeof a.createdAt === "string" && a.createdAt <= since);
+  };
+
+  while (collected.length < localLimit) {
+    const pageOpts: AlertPageOptions = { limit: pageLimit, cursor };
+    let page: AlertPage;
+
+    if (subs.length > 1) {
+      try {
+        const raw = await fetchJson<unknown>(buildBatchUrl(subs, since, pageOpts), signal);
+        page = parsePage(raw);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // Batched route unavailable; fall back to per-contract for this page.
+        const results = await Promise.allSettled(
+          subs.map((sub) =>
+            fetchJson<unknown>(buildSingleUrl(sub, since, pageOpts), signal),
+          ),
+        );
+        const merged: AlertEvent[] = [];
+        let nextCursor: string | undefined;
+        for (const r of results) {
+          if (r.status !== "fulfilled") continue;
+          const parsed = parsePage(r.value);
+          merged.push(...parsed.alerts);
+          if (!nextCursor && parsed.nextCursor) nextCursor = parsed.nextCursor;
+        }
+        page = { alerts: merged, nextCursor };
+      }
+    } else {
+      const raw = await fetchJson<unknown>(buildSingleUrl(subs[0], since, pageOpts), signal);
+      page = parsePage(raw);
+    }
+
+    if (page.alerts.length === 0) break;
+
+    const fresh = appendPage(page.alerts);
+    if (onPage) await onPage(fresh, page.nextCursor);
+
+    if (reachedSince(page.alerts)) break;
+    if (!page.nextCursor || page.nextCursor === cursor) break;
+    cursor = page.nextCursor;
+  }
+
+  return collected.slice(0, localLimit);
 }
 
 /**
@@ -63,21 +216,7 @@ export async function fetchAlerts(
   subs: AlertSubscription[],
   since?: string,
   signal?: AbortSignal,
+  options: Omit<FetchAlertsOptions, "since" | "signal"> = {},
 ): Promise<AlertEvent[]> {
-  if (subs.length === 0) return [];
-
-  if (subs.length > 1) {
-    try {
-      const batched = await fetchJson<AlertEvent[]>(buildBatchUrl(subs, since), signal);
-      if (Array.isArray(batched)) return batched;
-    } catch {
-      // Assumed core route may not exist yet; fall through to per-contract.
-    }
-  }
-
-  const results = await Promise.allSettled(
-    subs.map((sub) => fetchJson<AlertEvent[]>(buildSingleUrl(sub, since), signal)),
-  );
-
-  return results.flatMap((r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
+  return fetchAlertsPaged(subs, { ...options, since, signal });
 }

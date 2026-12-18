@@ -150,4 +150,99 @@ describe('useAlertSync', () => {
       expect(mockFetch.mock.calls.length).toBeGreaterThan(callsAtPause)
     );
   });
+
+  it('exposes the next retry time when the server sends a Retry-After header', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? '120' : null) },
+      json: async () => [],
+    });
+
+    const { result } = renderHook(() =>
+      useAlertSync({ id: 'c1', enabled: true } as any, { intervalMs: 1000 } as any)
+    );
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+    await waitFor(() => expect(result.current.nextRetryAt).toBeInstanceOf(Date));
+    expect(result.current.nextRetryAt!.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('caps very large Retry-After values and never schedules beyond the timer limit', async () => {
+    const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 503,
+      headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? '999999999' : null) },
+      json: async () => [],
+    });
+
+    const { result } = renderHook(() =>
+      useAlertSync({ id: 'c1', enabled: true } as any, { intervalMs: 1000 } as any)
+    );
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.nextRetryAt).toBeInstanceOf(Date));
+
+    const delays = setTimeoutSpy.mock.calls.map((call) => Number(call[1]));
+    expect(delays.every((delay) => !Number.isFinite(delay) || delay <= 2147483647)).toBe(true);
+  });
+
+  it('ignores negative Retry-After values', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? '-60' : null) },
+      json: async () => [],
+    });
+
+    const { result } = renderHook(() =>
+      useAlertSync({ id: 'c1', enabled: true } as any, { intervalMs: 1000 } as any)
+    );
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+    await waitFor(() => expect(result.current.nextRetryAt).toBeInstanceOf(Date));
+    expect(result.current.nextRetryAt!.getTime()).toBeGreaterThanOrEqual(Date.now());
+  });
+
+  it('supports HTTP-date Retry-After values', async () => {
+    const retryDate = new Date(Date.now() + 60_000).toUTCString();
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryDate : null) },
+      json: async () => [],
+    });
+
+    const { result } = renderHook(() =>
+      useAlertSync({ id: 'c1', enabled: true } as any, { intervalMs: 1000 } as any)
+    );
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+    await waitFor(() => expect(result.current.nextRetryAt).toBeInstanceOf(Date));
+    expect(result.current.nextRetryAt!.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('shows the next retry time beside "Sync failing"', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? '120' : null) },
+      json: async () => [],
+    });
+
+    const { result } = renderHook(() =>
+      useAlertSync({ id: 'c1', enabled: true } as any, { intervalMs: 1000 } as any)
+    );
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.nextRetryAt).toBeInstanceOf(Date));
+
+    const statusText = result.current.statusText ?? '';
+    expect(statusText).toContain('Sync failing');
+    expect(statusText).toMatch(/retry/i);
+  });
 });
