@@ -13,7 +13,7 @@ import {
 } from '@/lib/api'
 import { horizonUrl } from '@/lib/stellar'
 import { signWebhookPayload } from '@/lib/webhookSignature'
-import { fetchAlerts } from '@/lib/alerts/alertSource'
+import { fetchAlerts } from '@/lib/alertSource'
 import type { AlertRule } from '@/types'
 
 global.fetch = vi.fn()
@@ -319,7 +319,6 @@ describe('sendTestWebhook', () => {
   })
 
   it('sends a Slack body with its alert and only allow-listed headers via the proxy', async () => {
-  it('passes the redirect target reported by the proxy through', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     try {
       ;(global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -344,6 +343,17 @@ describe('sendTestWebhook', () => {
       })
       expect(Object.keys(JSON.parse(sent.body))).toEqual(['text'])
       expect(sent.headers).toEqual({ Authorization: 'Bearer test-token' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('passes the redirect target reported by the proxy through', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      ;(global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ok: true,
+        status: 200,
         json: async () => ({
           status: 301,
           ok: false,
@@ -469,6 +479,21 @@ describe('parseCanonicalTestPayload timestamp window (#401)', () => {
       })
     ).not.toBeNull()
   })
+
+  it.each([
+    ['just past the window', NOW - TEST_PAYLOAD_MAX_SKEW_MS - 1],
+    ['just ahead of the window', NOW + TEST_PAYLOAD_MAX_SKEW_MS + 1],
+    ['a year ahead', NOW + 365 * 24 * 3600 * 1000],
+    ['the epoch', 0],
+  ])('rejects a payload %s', (_label, timestamp) => {
+    expect(parseCanonicalTestPayload(body(timestamp), { now: NOW })).toBeNull()
+  })
+
+  it('honours a custom window', () => {
+    expect(
+      parseCanonicalTestPayload(body(NOW - 2000), { now: NOW, maxSkewMs: 1000 })
+    ).toBeNull()
+  })
 })
 
 describe('joinUrl', () => {
@@ -501,18 +526,5 @@ describe('removeContract', () => {
       .mock.calls[0]
     expect(url).toContain('/contracts/CBCDEF')
     expect((init as RequestInit).method).toBe('DELETE')
-  it.each([
-    ['just past the window', NOW - TEST_PAYLOAD_MAX_SKEW_MS - 1],
-    ['just ahead of the window', NOW + TEST_PAYLOAD_MAX_SKEW_MS + 1],
-    ['a year ahead', NOW + 365 * 24 * 3600 * 1000],
-    ['the epoch', 0],
-  ])('rejects a payload %s', (_label, timestamp) => {
-    expect(parseCanonicalTestPayload(body(timestamp), { now: NOW })).toBeNull()
-  })
-
-  it('honours a custom window', () => {
-    expect(
-      parseCanonicalTestPayload(body(NOW - 2000), { now: NOW, maxSkewMs: 1000 })
-    ).toBeNull()
   })
 })

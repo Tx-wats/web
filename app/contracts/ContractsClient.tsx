@@ -306,11 +306,15 @@ export default function ContractsClient() {
   )
 
   const selectedAlertCount = useMemo(() => {
-    if (selectedIds.length === 0) return 0
+    if (selectedContracts.length === 0) return 0
+    const selectedPairs = new Set(
+      selectedContracts.map((c) => `${c.network}:${c.contract_id}`)
+    )
     const alerts = getAlerts()
-    return alerts.filter((alert) => selectedIds.includes(alert.contract_id))
-      .length
-  }, [selectedIds])
+    return alerts.filter((alert) =>
+      selectedPairs.has(`${alert.network}:${alert.contract_id}`)
+    ).length
+  }, [selectedContracts, confirmOpen])
 
   const allPaginatedSelected =
     paginated.length > 0 &&

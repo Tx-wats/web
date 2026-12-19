@@ -14,7 +14,7 @@ import {
   MAX_STORED_ALERTS,
   type Alert,
   type AlertPage,
-} from "../lib/alertPolling";
+} from "../lib/alerts/polling";
 
 describe("nextPollDelay jitter", () => {
   const base = POLL_INTERVAL_MS;

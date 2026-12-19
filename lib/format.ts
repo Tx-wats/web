@@ -1,4 +1,3 @@
-import { AlertRule } from '@/types'
 import { getRuleMeta } from '@/lib/ruleMeta'
 import { AlertRule, largeTransferAssetLabel } from '@/types'
 
@@ -136,6 +135,8 @@ export function formatRuleSummary(rule: AlertRule): string {
 /** Rule label plus summary (e.g. "Large Transfer > 10,000 XLM") for unique accessible names. */
 export function formatRuleAccessibleName(rule: AlertRule): string {
   return `${getRuleMeta(rule.type).label} ${formatRuleSummary(rule)}`.trim()
+}
+
 /**
  * Formats an XLM amount for display (e.g. "1,234.5 XLM").
  *

@@ -2,16 +2,16 @@
 
 import { useState, useRef, useEffect, useMemo, useId } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertPayload, AlertRule, Network, WatchedContract, WebhookFormat, parseAlertRule } from '@/types'
-import { suggestWebhookFormat } from '@/lib/webhookFormat'
-import WebhookFormatField from '@/components/WebhookFormatField'
 import {
   AlertPayload,
   AlertRule,
   Network,
   WatchedContract,
+  WebhookFormat,
   parseAlertRule,
 } from '@/types'
+import { suggestWebhookFormat } from '@/lib/webhookFormat'
+import WebhookFormatField from '@/components/WebhookFormatField'
 import {
   isValidContractId,
   normalizeContractId,
@@ -32,7 +32,6 @@ import {
 } from '@/lib/api'
 import WebhookTestButton from '@/components/WebhookTestButton'
 import WebhookHeadersField from '@/components/WebhookHeadersField'
-import WebhookTestButton from '@/components/WebhookTestButton'
 import { generateWebhookSecret } from '@/lib/webhookSignature'
 import { generateId } from '@/lib/id'
 import { MAX_LABEL_LENGTH } from '@/lib/importSchema'
@@ -73,7 +72,6 @@ export default function NewContractPage() {
   const [webhookFormat, setWebhookFormat] = useState<WebhookFormat>('json')
   // Until the user picks a format, the URL's suggestion is applied automatically.
   const [formatTouched, setFormatTouched] = useState(false)
-  const [webhookUrlWarning, setWebhookUrlWarning] = useState<string | null>(null)
   const [webhookUrlWarning, setWebhookUrlWarning] = useState<string | null>(
     null
   )

@@ -194,4 +194,91 @@ describe('ContractsPage', () => {
       })
     })
   })
+
+  describe('bulk deletion alert count', () => {
+    interface Alert {
+      id: string
+      contract_id: string
+      network: string
+    }
+
+    const makeAlert = (
+      id: string,
+      contractId: string,
+      network = 'mainnet',
+    ): Alert => ({ id, contract_id: contractId, network })
+
+    const makeContractWithAddress = (
+      id: number,
+      contractId: string,
+      network = 'mainnet',
+    ) => ({
+      ...makeContract(id),
+      contract_id: contractId,
+      network,
+    })
+
+    it('reports the total alert count for the selected contracts', async () => {
+      const contracts = [
+        makeContractWithAddress(1, 'CAAA111'),
+        makeContractWithAddress(2, 'CBBB222'),
+      ]
+      const alerts = [
+        makeAlert('alert-1', 'CAAA111'),
+        makeAlert('alert-2', 'CAAA111'),
+        makeAlert('alert-3', 'CBBB222'),
+        makeAlert('alert-4', 'CBBB222'),
+        makeAlert('alert-5', 'CBBB222'),
+        makeAlert('alert-6', 'CCCC333'),
+      ]
+
+      mockedStorage.getContracts.mockReturnValue(contracts)
+      mockedStorage.getAlerts.mockReturnValue(alerts)
+
+      render(<ContractsPage />)
+
+      const selectAll = screen.getByRole('checkbox', { name: /select all/i })
+      fireEvent.click(selectAll)
+
+      fireEvent.click(screen.getByRole('button', { name: /delete selected/i }))
+
+      expect(await screen.findByText(/5 alerts/i)).toBeInTheDocument()
+    })
+
+    it('recalculates the alert count when alerts change while the dialog is open', async () => {
+      const contracts = [
+        makeContractWithAddress(1, 'CAAA111'),
+        makeContractWithAddress(2, 'CBBB222'),
+      ]
+      const initialAlerts = [
+        makeAlert('alert-1', 'CAAA111'),
+        makeAlert('alert-2', 'CBBB222'),
+      ]
+
+      mockedStorage.getContracts.mockReturnValue(contracts)
+      mockedStorage.getAlerts.mockReturnValue(initialAlerts)
+
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }))
+      fireEvent.click(screen.getByRole('button', { name: /delete selected/i }))
+
+      expect(await screen.findByText(/2 alerts/i)).toBeInTheDocument()
+
+      mockedStorage.getAlerts.mockReturnValue([
+        ...initialAlerts,
+        makeAlert('alert-3', 'CAAA111'),
+        makeAlert('alert-4', 'CBBB222'),
+      ])
+
+      const handler = mockedStorage.subscribeToStorageChanges.mock.calls[0][0]
+      act(() => {
+        handler()
+      })
+
+      await waitFor(() => {
+        expect(screen.getByText(/4 alerts/i)).toBeInTheDocument()
+      })
+    })
+  })
 })

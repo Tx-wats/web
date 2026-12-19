@@ -189,6 +189,7 @@ export interface WatchedContract {
   webhook_headers?: Record<string, string>
   /** Body shape for deliveries. Absent = `json`. Assumed core field, see docs/MOCK_API_STRATEGY.md. */
   webhook_format?: WebhookFormat
+  /**
    * Previous signing secret, kept during the rotation grace period so
    * deliveries are signed with both secrets (two `v1=` entries).
    */
