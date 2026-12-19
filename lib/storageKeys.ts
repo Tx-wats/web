@@ -49,6 +49,13 @@ export const LAST_CREATED_CONTRACT_KEY = 'txwatch_last_created_contract'
 export const DUPLICATE_CONTRACT_KEY = 'txwatch_duplicate_contract'
 
 /**
+ * Per-contract/network alert read state (last seen timestamp).
+ *
+ * Migrated from the legacy colon-prefixed key `txwatch:read_alerts`.
+ */
+export const READ_ALERTS_KEY = 'txwatch_read_alerts'
+
+/**
  * Previous webhook signing secret, kept during the rotation grace period so
  * deliveries can be signed with both the old and new secrets.
  */
@@ -79,6 +86,7 @@ export const TXWATCH_KEYS = Object.freeze([
   STORAGE_VERSION_KEY,
   LAST_CREATED_CONTRACT_KEY,
   DUPLICATE_CONTRACT_KEY,
+  READ_ALERTS_KEY,
   WEBHOOK_SECRET_PREVIOUS_KEY,
   WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY,
 ] as const)
@@ -91,6 +99,7 @@ export const TXWATCH_KEYS = Object.freeze([
  */
 const LEGACY_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'txwatch:notifications-enabled': NOTIFICATIONS_KEY,
+  'txwatch:read_alerts': READ_ALERTS_KEY,
   freighter_public_key: FREIGHTER_PUBLIC_KEY,
 })
 
