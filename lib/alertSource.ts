@@ -239,5 +239,4 @@ export async function syncAlerts(
     cursor = page.nextCursor
   }
 
-  return added.sort((a, b) => a.timestamp - b.timestamp)
-}
+  return added.sort((a, b) => a.timest
