@@ -1,8 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getContracts, exportAllStorageData, rekeyAlerts } from '@/lib/storage'
-import { syncSaveContract, syncDeleteContract } from '@/lib/sync'
+import {
+  getContracts,
+  exportAllStorageData,
+  rekeyAlerts,
+  getAlerts,
+  saveAlerts,
+  getSettings,
+  saveSettings,
+} from '@/lib/storage'
+import { syncSaveContract, syncDeleteContract } from '@/lib/contractSync'
 import {
   buildBackup,
   buildSnapshot,
@@ -19,6 +27,22 @@ type ExportMode = 'contracts' | 'everything'
 
 function contractKey(c: { contract_id: string; network: string }) {
   return `${c.contract_id}::${c.network}`
+}
+
+function gatherAlerts() {
+  return getAlerts()
+}
+
+function gatherSettings() {
+  return getSettings()
+}
+
+function applyAlerts(alerts: unknown) {
+  if (Array.isArray(alerts)) saveAlerts(alerts)
+}
+
+function applySettings(settings: unknown) {
+  if (settings && typeof settings === 'object') saveSettings(settings)
 }
 
 export default function ContractImportExport() {
@@ -41,12 +65,7 @@ export default function ContractImportExport() {
     const contracts = getContracts()
     const payload =
       exportMode === 'everything'
-        ? buildBackup(
-            contracts,
-            gatherAlerts(),
-            gatherSettings(),
-            exportAllStorageData()
-          )
+        ? buildBackup(contracts, gatherAlerts(), gatherSettings())
         : buildSnapshot(contracts, { includeSecrets })
     const json = JSON.stringify(payload, null, 2)
     const url = URL.createObjectURL(
@@ -252,28 +271,63 @@ export default function ContractImportExport() {
             </div>
           )}
           {parsed.errors.length > 0 && (
-            <ul className="text-red-400 list-disc pl-5">
-              {parsed.errors.map((er) => (
-                <li key={er.index}>
-                  Entry {er.index + 1}: {er.message}
-                </li>
-              ))}
-            </ul>
+            <div>
+              <p className="text-zinc-400">Invalid entries:</p>
+              <ul className="list-disc pl-5 text-red-400">
+                {parsed.errors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
           )}
-          <label className="block">
-            Mode{' '}
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as ImportMode)}
-              className="bg-zinc-900"
-            >
-              <option value="merge">Merge with existing</option>
-              <option value="replace">Replace all existing</option>
-            </select>
-          </label>
-          {mode === 'merge' && (
-            <label className="block">
-              Duplicates{' '}
+          <div className="flex items-center gap-3">
+            <label className="text-zinc-400">
+              Mode
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ImportMode)}
+                className="block bg-zinc-900"
+              >
+                <option value="merge">Merge</option>
+                <option value="replace">Replace</option>
+              </select>
+            </label>
+            <label className="text-zinc-400">
+              Duplicates
               <select
                 value={dupes}
-                onChange={(e) => setDupes(e.target.value as DuplicateStrategy
+                onChange={(e) => setDupes(e.target.value as DuplicateStrategy)}
+                className="block bg-zinc-900"
+              >
+                <option value="skip">Skip</option>
+                <option value="overwrite">Overwrite</option>
+              </select>
+            </label>
+          </div>
+          {confirmReplace && (
+            <p className="text-red-400">
+              Replace mode will delete contracts not present in the file. Click
+              Import again to confirm.
+            </p>
+          )}
+          <button
+            onClick={handleApply}
+            disabled={applying}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-sm disabled:opacity-50"
+          >
+            {applying ? 'Importing…' : 'Import'}
+          </button>
+        </div>
+      )}
+
+      {message && <p className="text-sm text-zinc-300">{message}</p>}
+      {failures.length > 0 && (
+        <ul className="list-disc pl-5 text-sm text-red-400">
+          {failures.map((f, i) => (
+            <li key={i}>{f}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
