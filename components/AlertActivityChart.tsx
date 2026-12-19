@@ -61,6 +61,7 @@ interface ChartSectionProps {
   groups: string[]
   formatLabel: (d: Date) => string
   isHourly?: boolean
+  groupBy?: AlertGroupBy
 }
 
 export function ActivityChartSection({
@@ -69,6 +70,7 @@ export function ActivityChartSection({
   groups,
   formatLabel,
   isHourly = false,
+  groupBy = 'network',
 }: ChartSectionProps) {
   const max = Math.max(1, ...buckets.map((b) => b.total))
   const width = 360
@@ -122,7 +124,7 @@ export function ActivityChartSection({
                       width={barWidth}
                       height={barHeight}
                       rx={1}
-                      fill={getSeriesColor(group)}
+                      fill={getSeriesColor(group, groupBy)}
                     >
                       <title>{`${group}: ${count} alerts`}</title>
                     </rect>
@@ -167,7 +169,7 @@ export function ActivityChartSection({
             >
               <span
                 className="w-2.5 h-2.5 rounded-sm inline-block"
-                style={{ backgroundColor: getSeriesColor(group) }}
+                style={{ backgroundColor: getSeriesColor(group, groupBy) }}
               />
               {group}
             </span>
@@ -212,6 +214,7 @@ export interface AlertActivityChartProps {
 
 export default function AlertActivityChart(props: AlertActivityChartProps) {
   const [groupBy, setGroupBy] = useState<AlertGroupBy>('network')
+  const [range, setRange] = useState<'24h' | '7d'>('24h')
   const now = useNow()
   const anchor = useMemo(
     () => props.now ?? new Date(Math.floor(now.getTime() / 60000) * 60000),
@@ -219,14 +222,20 @@ export default function AlertActivityChart(props: AlertActivityChartProps) {
   )
   const alerts = props.alerts ?? []
 
-  const daily = useMemo(
-    () => bucketAlerts(alerts, '7d', groupBy, anchor),
-    [alerts, groupBy, anchor]
+  const buckets = useMemo(
+    () => bucketAlerts(alerts, range, groupBy, anchor),
+    [alerts, range, groupBy, anchor]
   )
-  const hourly = useMemo(
-    () => bucketAlerts(alerts, '24h', groupBy, anchor),
-    [alerts, groupBy, anchor]
-  )
+
+  const groups = useMemo(() => {
+    const set = new Set<string>()
+    for (const b of buckets) {
+      for (const g of Object.keys(b.byGroup)) {
+        if ((b.byGroup[g] ?? 0) > 0) set.add(g)
+      }
+    }
+    return Array.from(set)
+  }, [buckets])
 
   // If passed legacy { title, buckets } props directly
   if (props.buckets && props.title) {
@@ -243,52 +252,76 @@ export default function AlertActivityChart(props: AlertActivityChartProps) {
     )
   }
 
+  const isHourly = range === '24h'
+  const formatLabel = (d: Date) =>
+    isHourly
+      ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      : d.toLocaleDateString(undefined, { weekday: 'short' })
+
   return (
     <div className="space-y-4">
-      {/* Group By Toggle Button */}
-      <div className="flex items-center justify-end gap-2 text-xs">
-        <span className="text-zinc-500">Group by:</span>
-        <button
-          type="button"
-          onClick={() => setGroupBy('network')}
-          className={`px-2.5 py-1 rounded-md transition-colors ${
-            groupBy === 'network'
-              ? 'bg-zinc-800 text-zinc-100 font-medium'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          Network
-        </button>
-        <button
-          type="button"
-          onClick={() => setGroupBy('ruleType')}
-          className={`px-2.5 py-1 rounded-md transition-colors ${
-            groupBy === 'ruleType'
-              ? 'bg-zinc-800 text-zinc-100 font-medium'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          Rule Type
-        </button>
+      {/* Range and Group By Toggles */}
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="text-zinc-500">Range:</span>
+          <button
+            type="button"
+            onClick={() => setRange('24h')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              range === '24h'
+                ? 'bg-zinc-800 text-zinc-100 font-medium'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            24h
+          </button>
+          <button
+            type="button"
+            onClick={() => setRange('7d')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              range === '7d'
+                ? 'bg-zinc-800 text-zinc-100 font-medium'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            7d
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-zinc-500">Group by:</span>
+          <button
+            type="button"
+            onClick={() => setGroupBy('network')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              groupBy === 'network'
+                ? 'bg-zinc-800 text-zinc-100 font-medium'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Network
+          </button>
+          <button
+            type="button"
+            onClick={() => setGroupBy('ruleType')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              groupBy === 'ruleType'
+                ? 'bg-zinc-800 text-zinc-100 font-medium'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Rule Type
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ActivityChartSection
-          title="Alerts (last 7 days)"
-          buckets={daily.buckets}
-          groups={daily.groups}
-          formatLabel={(d) =>
-            d.toLocaleDateString(undefined, { weekday: 'short' })
-          }
-        />
-        <ActivityChartSection
-          title="Alerts (last 24 hours)"
-          buckets={hourly.buckets}
-          groups={hourly.groups}
-          formatLabel={(d) => `${String(d.getHours()).padStart(2, '0')}:00`}
-          isHourly
-        />
-      </div>
+      <ActivityChartSection
+        title={props.title ?? 'Alert Activity'}
+        buckets={buckets}
+        groups={groups}
+        formatLabel={formatLabel}
+        isHourly={isHourly}
+        groupBy={groupBy}
+      />
     </div>
   )
 }
