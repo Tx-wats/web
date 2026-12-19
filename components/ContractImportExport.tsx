@@ -45,7 +45,8 @@ export default function ContractImportExport() {
             contracts,
             gatherAlerts(),
             gatherSettings(),
-            exportAllStorageData()
+            exportAllStorageData(),
+            { includeSecrets }
           )
         : buildSnapshot(contracts, { includeSecrets })
     const json = JSON.stringify(payload, null, 2)
@@ -220,10 +221,12 @@ export default function ContractImportExport() {
             {parsed.alerts !== undefined &&
               ` ${parsed.alerts.length} alert(s) to restore, ${parsed.skippedAlerts ?? 0} skipped.`}
           </p>
-          <p className="text-amber-400">
-            Imported contracts do not include webhook signing secrets. Re-enter
-            them for each contract after importing.
-          </p>
+          {parsed.contracts.some((c) => !c.webhook_secret) && (
+            <p className="text-amber-400">
+              Imported contracts do not include webhook signing secrets. Re-enter
+              them for each contract after importing.
+            </p>
+          )}
           {plan.toSave.length > 0 && (
             <div>
               <p className="text-zinc-400">To add / overwrite:</p>

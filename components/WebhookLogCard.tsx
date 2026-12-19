@@ -2,46 +2,24 @@
 
 import React, { useCallback, useState } from 'react'
 import { formatAmount } from '@/lib/formatAmount'
-import { truncateId } from '@/lib/stellar'
-import { formatDateTime } from '@/lib/format'
-import { explorerContractUrl, explorerTxUrl } from '@/lib/explorer'
-import Modal from '@/components/Modal'
-import {
-  AlertPayload,
-  DeliveryStatus,
-  Network,
-  parseDeliveryStatus,
-} from '@/types'
-
-export interface WebhookEntry {
 import { truncateId, explorerTxUrl } from '@/lib/stellar'
 import { formatDateTime } from '@/lib/format'
 import { explorerContractUrl } from '@/lib/explorer'
 import Modal from '@/components/Modal'
 import { AlertPayload, Network } from '@/types'
+import { replayHistoricalAlert } from '@/lib/alertReplay'
 
 export interface WebhookEntry {
-  id: string;
-  timestamp: string;
-  event: string;
-  contractAddress?: string;
-  status: 'success' | 'failed' | 'pending';
-  amount?: string;
-  asset?: string;
-  txHash?: string;
-  payload?: Record<string, unknown>;
-  isTest?: boolean;
   id: string
   timestamp: string
   event: string
   contractAddress?: string
-  /** Delivery outcome. Absent when the source does not report one. */
-  status?: DeliveryStatus
   status: 'success' | 'failed' | 'pending'
   amount?: string
   asset?: string
   txHash?: string
   payload?: Record<string, unknown>
+  isTest?: boolean
 }
 
 export interface WebhookLogCardProps {
@@ -51,7 +29,6 @@ export interface WebhookLogCardProps {
   onClick?: () => void
 }
 
-const STATUS_STYLES: Record<DeliveryStatus, string> = {
 const STATUS_STYLES: Record<WebhookEntry['status'], string> = {
   success:
     'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
@@ -69,13 +46,12 @@ function normalizeEntry(props: WebhookLogCardProps): WebhookEntry {
       timestamp: new Date(a.timestamp).toISOString(),
       event: a.rule_triggered,
       contractAddress: a.contract_id,
-      status: parseDeliveryStatus(a.delivery_status),
+      status: 'success',
       amount: a.amount !== undefined ? String(a.amount) : undefined,
       asset: 'XLM',
       txHash: a.transaction_hash,
       payload: a as unknown as Record<string, unknown>,
       isTest: a.is_test === true,
-    };
     }
   }
   return {
@@ -94,17 +70,20 @@ export function WebhookLogCard({
 }: WebhookLogCardProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [replaying, setReplaying] = useState(false)
+  const [replayResult, setReplayResult] = useState<{
+    ok: boolean
+    message: string
+  } | null>(null)
 
-  const data = normalizeEntry({ alert, entry });
-  const payload = data.payload ?? data;
-  const json = JSON.stringify(payload, null, 2);
-  const isTest =
-    data.isTest === true ||
-    alert?.is_test === true ||
-    (data.payload as Record<string, unknown> | undefined)?.is_test === true;
   const data = normalizeEntry({ alert, entry })
   const payload = data.payload ?? data
   const json = JSON.stringify(payload, null, 2)
+  const isTest =
+    data.isTest === true ||
+    alert?.is_test === true ||
+    (data.payload as Record<string, unknown> | undefined)?.is_test === true
+  const canReplay = !isTest && Boolean(alert)
 
   const open = useCallback(() => setIsOpen(true), [])
   const close = useCallback(() => setIsOpen(false), [])
@@ -137,12 +116,39 @@ export function WebhookLogCard({
     }
   }, [json])
 
+  const handleResend = useCallback(async () => {
+    if (!alert || replaying) return
+    setReplaying(true)
+    setReplayResult(null)
+    try {
+      const result = await replayHistoricalAlert(alert.id, payload)
+      if (result.ok) {
+        setReplayResult({
+          ok: true,
+          message: `Replay delivered (${result.status}).`,
+        })
+      } else {
+        setReplayResult({
+          ok: false,
+          message: result.error || `Replay failed (${result.status}).`,
+        })
+      }
+    } catch (err) {
+      setReplayResult({
+        ok: false,
+        message:
+          err instanceof Error ? err.message : 'Replay failed. Please try again.',
+      })
+    } finally {
+      setReplaying(false)
+    }
+  }, [alert, payload, replaying])
+
   const txHref = data.txHash ? explorerTxUrl(network, data.txHash) : null
   const explorerHref =
     txHref ??
     (data.contractAddress
       ? explorerContractUrl(network, data.contractAddress)
-      : null)
       : null) ??
     undefined
 
@@ -253,6 +259,16 @@ export function WebhookLogCard({
             >
               {copied ? 'Copied!' : 'Copy JSON'}
             </button>
+            {canReplay && (
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={replaying}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {replaying ? 'Resending…' : 'Resend'}
+              </button>
+            )}
             <a
               href={explorerHref}
               target="_blank"
@@ -262,6 +278,18 @@ export function WebhookLogCard({
               Open in explorer
             </a>
           </div>
+
+          {replayResult && (
+            <p
+              role="status"
+              aria-live="polite"
+              className={`text-xs ${
+                replayResult.ok ? 'text-green-400' : 'text-red-400'
+              }`}
+            >
+              {replayResult.message}
+            </p>
+          )}
         </div>
       </Modal>
     </>

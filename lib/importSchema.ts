@@ -93,20 +93,82 @@ export interface BuildSnapshotOptions {
 }
 
 /**
- * Builds a contracts-only export snapshot. Webhook signing secrets are
- * stripped unless `includeSecrets` is explicitly enabled, matching the CSV
- * export behaviour of never leaking secrets by default.
+ * Single source of truth for credential-bearing contract fields. Any field
+ * listed here is removed (or, for header maps, value-stripped) from exports
+ * unless secrets are explicitly included. Shared by JSON and CSV exports.
+ */
+export const CREDENTIAL_FIELDS = [
+  'webhook_secret',
+  'webhook_secret_previous',
+  'webhook_headers',
+  'webhookSecret',
+  'webhookSecretPrevious',
+  'webhookHeaders',
+] as const
+
+export type CredentialField = (typeof CREDENTIAL_FIELDS)[number]
+
+const CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CREDENTIAL_FIELDS)
+
+/** Header names whose values are credentials and must be blanked. */
+const SENSITIVE_HEADER_NAMES: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'api-key',
+  'x-auth-token',
+  'x-access-token',
+])
+
+/**
+ * Removes credential values from a contract while keeping header names so the
+ * export shape stays stable. Used whenever secrets are excluded.
+ */
+export function stripContractCredentials<T extends object>(contract: T): T {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(contract)) {
+    if (!CREDENTIAL_FIELD_SET.has(key)) {
+      result[key] = value
+      continue
+    }
+    if (key === 'webhook_headers' || key === 'webhookHeaders') {
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        const stripped: Record<string, string> = {}
+        for (const [headerName, headerValue] of Object.entries(
+          value as Record<string, unknown>
+        )) {
+          stripped[headerName] = SENSITIVE_HEADER_NAMES.has(
+            headerName.toLowerCase()
+          )
+            ? ''
+            : typeof headerValue === 'string'
+              ? headerValue
+              : ''
+        }
+        result[key] = stripped
+      }
+      continue
+    }
+    // Scalar secrets (webhook_secret, webhook_secret_previous, ...) are dropped.
+  }
+  return result as T
+}
+
+/**
+ * Builds a contracts-only export snapshot. Credential fields are stripped
+ * unless `includeSecrets` is explicitly enabled, matching the CSV export
+ * behaviour of never leaking secrets by default.
  */
 export function buildSnapshot(
   contracts: WatchedContract[],
   options: BuildSnapshotOptions = {}
 ): ContractsSnapshot {
   const includeSecrets = options.includeSecrets === true
-  const serialized = contracts.map((contract) => {
-    if (includeSecrets) return contract
-    const { webhook_secret: _secret, ...rest } = contract
-    return rest
-  })
+  const serialized = contracts.map((contract) =>
+    includeSecrets ? contract : stripContractCredentials(contract)
+  )
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -152,15 +214,25 @@ export function normalizeSettings(input: unknown): BackupSettings {
   return { retentionDays, notificationPreference, viewPreferences }
 }
 
+export interface BuildBackupOptions {
+  /** When true, credential fields are included in the backup. */
+  includeSecrets?: boolean
+}
+
 export function buildBackup(
   contracts: WatchedContract[],
   alerts: AlertHistoryEntry[],
-  settings: BackupSettings
+  settings: BackupSettings,
+  options: BuildBackupOptions = {}
 ): BackupSnapshotV2 {
+  const includeSecrets = options.includeSecrets === true
+  const serialized = contracts.map((contract) =>
+    includeSecrets ? contract : stripContractCredentials(contract)
+  )
   return {
     version: 2,
     exportedAt: new Date().toISOString(),
-    contracts,
+    contracts: serialized,
     alerts,
     settings: normalizeSettings(settings),
   }
