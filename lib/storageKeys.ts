@@ -25,6 +25,9 @@ export const SYNC_QUEUE_KEY = 'txwatch_sync_queue'
 /** Number of days to retain alerts. */
 export const ALERT_RETENTION_DAYS_KEY = 'txwatch_alert_retention_days'
 
+/** Maximum number of alerts kept per contract. */
+export const ALERT_CAP_KEY = 'txwatch_alert_cap'
+
 /**
  * Whether notifications are enabled.
  *
@@ -74,6 +77,7 @@ export const TXWATCH_KEYS = Object.freeze([
   SYNC_STATUS_KEY,
   SYNC_QUEUE_KEY,
   ALERT_RETENTION_DAYS_KEY,
+  ALERT_CAP_KEY,
   NOTIFICATIONS_KEY,
   FREIGHTER_PUBLIC_KEY,
   STORAGE_VERSION_KEY,
@@ -92,6 +96,10 @@ export const TXWATCH_KEYS = Object.freeze([
 const LEGACY_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'txwatch:notifications-enabled': NOTIFICATIONS_KEY,
   freighter_public_key: FREIGHTER_PUBLIC_KEY,
+  // Retention and alert-cap settings previously shared the literal key
+  // "undefined" because of a missing export. Move that value to the
+  // retention key so existing retention settings are preserved.
+  undefined: ALERT_RETENTION_DAYS_KEY,
 })
 
 /**
