@@ -10,6 +10,7 @@ import { sanitizeAdminFunctionNames } from '@/lib/soroban'
 import { generateId } from '@/lib/id'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 import { validateAlertPayload } from '@/lib/alertSource'
+import { isValidTimestamp } from '@/lib/timestamp'
 
 /** Export file format, aligned with WatchedContract (uses contract_id, not address). */
 export interface ContractsSnapshot {
@@ -173,6 +174,7 @@ export function buildBackup(
 function validateAlertEntry(entry: unknown): AlertHistoryEntry | null {
   const payload = validateAlertPayload(entry)
   if (typeof payload === 'string') return null
+  if (!isValidTimestamp(payload.timestamp)) return null
   if (!NETWORKS.includes(payload.network as Network)) return null
   const id = (entry as { id?: unknown }).id
   const result: AlertHistoryEntry = {
@@ -270,6 +272,12 @@ export function validateContractEntry(
   if (trimmedLabel.length > MAX_LABEL_LENGTH)
     return `label must be ${MAX_LABEL_LENGTH} characters or less`
   const now = Date.now()
+  if (e.created_at !== undefined && !isValidTimestamp(e.created_at)) {
+    return 'invalid created_at: timestamp is out of range'
+  }
+  if (e.updated_at !== undefined && !isValidTimestamp(e.updated_at)) {
+    return 'invalid updated_at: timestamp is out of range'
+  }
   const contract: WatchedContract = {
     id: typeof e.id === 'string' && e.id ? e.id : generateId(),
     label: trimmedLabel || e.contract_id,
@@ -277,8 +285,14 @@ export function validateContractEntry(
     network: e.network as Network,
     rules,
     webhook_url: e.webhook_url,
-    created_at: typeof e.created_at === 'number' ? e.created_at : now,
-    updated_at: typeof e.updated_at === 'number' ? e.updated_at : now,
+    created_at:
+      typeof e.created_at === 'number' && isValidTimestamp(e.created_at)
+        ? e.created_at
+        : now,
+    updated_at:
+      typeof e.updated_at === 'number' && isValidTimestamp(e.updated_at)
+        ? e.updated_at
+        : now,
   }
   if (typeof e.enabled === 'boolean') contract.enabled = e.enabled
   if (typeof e.webhook_secret === 'string' && e.webhook_secret.trim()) {

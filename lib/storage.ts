@@ -7,6 +7,7 @@ import {
 } from '@/types'
 import { HORIZON_URLS } from './stellar'
 import { safeParseStorage, storageLogger } from './storageLogger'
+import { isValidTimestamp } from './timestamp'
 import {
   CONTRACTS_KEY,
   ALERTS_KEY,
@@ -18,6 +19,10 @@ import {
 
 const CURRENT_STORAGE_VERSION = 2
 const STORAGE_EVENT = 'txwatch:storage'
+const STORAGE_ERROR_EVENT = 'txwatch:storage-error'
+const CORRUPT_KEY_PREFIX = 'txwatch_corrupt_'
+
+const SUPPORTED_NETWORKS: readonly Network[] = ['mainnet', 'testnet', 'futurenet']
 
 function getStorage(): Storage | undefined {
   if (typeof window !== 'undefined') return window.localStorage
@@ -28,12 +33,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isSupportedNetwork(value: unknown): value is Network {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_NETWORKS as readonly string[]).includes(value)
+  )
+}
+
 function isValidContract(value: unknown): value is WatchedContract {
   return (
     isRecord(value) &&
     typeof value.id === 'string' &&
     typeof value.contract_id === 'string' &&
-    typeof value.network === 'string'
+    isSupportedNetwork(value.network)
   )
 }
 
@@ -41,7 +53,7 @@ function isValidAlert(value: unknown): value is AlertPayload {
   return (
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
-    typeof value.timestamp === 'number'
+    isValidTimestamp(value.timestamp)
   )
 }
 
@@ -51,22 +63,96 @@ function isValidEntry(key: string, value: unknown): boolean {
   return true
 }
 
+export interface StorageErrorDetail {
+  key: string
+  reason: 'parse' | 'non-array' | 'invalid-entries'
+  raw: string
+  dropped?: number
+  corruptKey?: string
+}
+
+function notifyStorageError(detail: StorageErrorDetail) {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(
+    new CustomEvent<StorageErrorDetail>(STORAGE_ERROR_EVENT, { detail })
+  )
+}
+
+// Subscribes to storage corruption/validation errors. Returns an unsubscribe
+// function so handlers can be removed.
+export function onStorageError(
+  cb: (detail: StorageErrorDetail) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+
+  const handle = (event: Event) => {
+    const detail = (event as CustomEvent<StorageErrorDetail>).detail
+    if (!detail) return
+    cb(detail)
+  }
+
+  window.addEventListener(STORAGE_ERROR_EVENT, handle as EventListener)
+  return () => {
+    window.removeEventListener(STORAGE_ERROR_EVENT, handle as EventListener)
+  }
+}
+
+// Copies the raw stored value to a quarantine key once, before the first
+// overwrite, so recoverable data is not permanently lost.
+function quarantineRawValue(
+  storage: Storage,
+  key: string,
+  raw: string
+): string | undefined {
+  const prefix = `${CORRUPT_KEY_PREFIX}${key}_`
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const existingKey = storage.key(i)
+      if (!existingKey || !existingKey.startsWith(prefix)) continue
+      if (storage.getItem(existingKey) === raw) return existingKey
+    }
+    const corruptKey = `${prefix}${Date.now()}`
+    storage.setItem(corruptKey, raw)
+    return corruptKey
+  } catch {
+    return undefined
+  }
+}
+
 function load<T>(key: string): T[] {
   const storage = getStorage()
   if (!storage) return []
+  const raw = storage.getItem(key)
   const parsed = safeParseStorage<unknown>(key, [])
   if (!Array.isArray(parsed)) {
+    const corruptKey =
+      raw !== null ? quarantineRawValue(storage, key, raw) : undefined
     storageLogger.warn('storage: non-array value, resetting to []', {
       key,
       value: parsed,
+    })
+    notifyStorageError({
+      key,
+      reason: 'non-array',
+      raw: raw ?? '',
+      corruptKey,
     })
     return []
   }
   const valid = parsed.filter((entry) => isValidEntry(key, entry))
   if (valid.length < parsed.length) {
+    const corruptKey =
+      raw !== null ? quarantineRawValue(storage, key, raw) : undefined
     storageLogger.warn('storage: dropped malformed entries', {
       key,
       dropped: parsed.length - valid.length,
+    })
+    notifyStorageError({
+      key,
+      reason: 'invalid-entries',
+      raw: raw ?? '',
+      dropped: parsed.length - valid.length,
+      corruptKey,
     })
   }
   return valid as T[]
@@ -364,6 +450,10 @@ export function getContracts(): WatchedContract[] {
   }))
 }
 
+export function getSupportedNetworks(): readonly Network[] {
+  return SUPPORTED_NETWORKS
+}
+
 export function getContract(id: string): WatchedContract | undefined {
   return getContracts().find((c) => c.id === id)
 }
@@ -427,6 +517,7 @@ export function finishWebhookSecretRotation(contractId: string): boolean {
 export function getNetworkDistribution(): Record<Network, number> {
   return getContracts().reduce(
     (counts, contract) => {
+      if (!isSupportedNetwork(contract.network)) return counts
       counts[contract.network] = (counts[contract.network] ?? 0) + 1
       return counts
     },
@@ -500,7 +591,6 @@ export function saveContract(contract: WatchedContract): boolean {
     throw new MaxRulesPerContractError(contract.id, contract.rules.length, MAX_RULES_PER_CONTRACT)
   }
 
-  const updated = { ...contract, enabled: contract.enabled ?? true, updated_at: Date.now() }
   const updated = {
     ...contract,
     enabled: contract.enabled ?? true,
@@ -547,6 +637,12 @@ export function deleteAlertsByNetwork(contractId: string, network: string) {
 // Persists a full alert list (used by the import flow to restore a backup).
 export function replaceAlerts(alerts: AlertPayload[]): boolean {
   const valid = alerts.filter((a) => isValidAlert(a))
+  if (valid.length < alerts.length) {
+    storageLogger.warn('storage: dropped malformed alerts on replace', {
+      key: ALERTS_KEY,
+      dropped: alerts.length - valid.length,
+    })
+  }
   return save(ALERTS_KEY, valid)
 }
 
@@ -662,6 +758,13 @@ export function addAlert(
     contract_id:
       alert.contract_id ?? (alert as { contractId?: string }).contractId,
   }
+  if (!isValidAlert(normalizedAlert)) {
+    storageLogger.warn('storage: rejected invalid alert', {
+      key: ALERTS_KEY,
+      contract_id: normalizedAlert.contract_id,
+    })
+    return normalizedAlert
+  }
   const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
   const cap = getMaxAlertsPerContract()
 
@@ -772,4 +875,21 @@ export function getTodayAlertCount(): number {
   const startOfDay = midnight.getTime()
   return load<AlertPayload>(ALERTS_KEY).filter((a) => a.timestamp >= startOfDay)
     .length
+}
+
+// Lists quarantined corrupt payloads so the UI can offer a download.
+export function getCorruptStorageEntries(): Array<{
+  key: string
+  raw: string
+}> {
+  const storage = getStorage()
+  if (!storage) return []
+  const entries: Array<{ key: string; raw: string }> = []
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i)
+    if (!key || !key.startsWith(CORRUPT_KEY_PREFIX)) continue
+    const raw = storage.getItem(key)
+    if (raw !== null) entries.push({ key, raw })
+  }
+  return entries
 }

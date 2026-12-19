@@ -295,9 +295,17 @@ export default function ContractsClient() {
       futurenet: [],
     }
     for (const contract of sorted) {
-      groups[contract.network].push(contract)
+      const bucket = groups[contract.network as Network]
+      if (!bucket) continue
+      bucket.push(contract)
     }
     return groups
+  }, [sorted])
+
+  const unknownNetworkCount = useMemo(() => {
+    return sorted.filter(
+      (contract) => !(contract.network in NETWORK_LABELS)
+    ).length
   }, [sorted])
 
   const selectedContracts = useMemo(
@@ -657,6 +665,32 @@ export default function ContractsClient() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {unknownNetworkCount > 0 && (
+        <div
+          role="status"
+          className="flex items-center gap-2 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm"
+        >
+          <svg
+            className="w-4 h-4 flex-shrink-0 text-amber-400"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+            />
+          </svg>
+          <span>
+            {unknownNetworkCount} contract
+            {unknownNetworkCount === 1 ? '' : 's'} skipped because the network
+            is not supported.
+          </span>
         </div>
       )}
 

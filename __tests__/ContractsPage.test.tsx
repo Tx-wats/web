@@ -19,6 +19,7 @@ interface Contract {
   client: string
   value: number
   status: string
+  network?: string
 }
 
 const makeContract = (id: number): Contract => ({
@@ -192,6 +193,21 @@ describe('ContractsPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Contract 2')).toBeInTheDocument()
       })
+    })
+  })
+
+  describe('unknown network handling', () => {
+    it('renders without throwing and informs the user when a contract has an unknown network', () => {
+      mockedStorage.getContracts.mockReturnValue([
+        { ...makeContract(1), network: 'testnet' },
+        { ...makeContract(2), network: 'mainnet' },
+      ])
+
+      expect(() => render(<ContractsPage />)).not.toThrow()
+
+      expect(screen.getByText('Contract 2')).toBeInTheDocument()
+      expect(screen.queryByText('Contract 1')).not.toBeInTheDocument()
+      expect(screen.getByText(/skipped/i)).toBeInTheDocument()
     })
   })
 })

@@ -10,6 +10,7 @@ import {
 import { truncateId } from '@/lib/stellar'
 import { formatDate, formatRelativeTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
+import { isValidTimestamp } from '@/lib/timestamp'
 import type { SyncStatus } from '@/lib/contractSync'
 
 interface ContractCardProps {
@@ -52,6 +53,7 @@ export default function ContractCard({
   const totalRules = contract.rules.length
 
   const now = useNow(60_000)
+  const hasValidLastAlert = isValidTimestamp(lastAlertTime)
 
   useEffect(() => {
     if (!isHighlighted) return
@@ -170,16 +172,18 @@ export default function ContractCard({
             </span>
           )}
         </span>
-        {lastAlertTime ? (
+        {hasValidLastAlert ? (
           <span>
             Last alert{' '}
             <time
-              dateTime={new Date(lastAlertTime).toISOString()}
-              title={formatDate(lastAlertTime)}
+              dateTime={new Date(lastAlertTime as number).toISOString()}
+              title={formatDate(lastAlertTime as number)}
             >
-              {formatRelativeTime(lastAlertTime, now)}
+              {formatRelativeTime(lastAlertTime as number, now)}
             </time>
           </span>
+        ) : lastAlertTime ? (
+          <span>Last alert time unavailable</span>
         ) : (
           <span>No alerts yet</span>
         )}
