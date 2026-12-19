@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage';
+import { downloadTxWatchBackup, clearTxWatchStorage } from '@/lib/storage';
 import { getLastStorageError } from '@/lib/storageLogger';
 
 export default function Error({
@@ -24,18 +24,7 @@ export default function Error({
 
   const handleDownloadBackup = () => {
     try {
-      const data = exportAllStorageData();
-      const blob = new Blob([JSON.stringify(data, null, 2)], {
-        type: 'application/json',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `txwatch-backup-${new Date().toISOString()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadTxWatchBackup();
     } catch (e) {
       console.error('Failed to export storage data:', e);
     }
