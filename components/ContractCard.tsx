@@ -9,7 +9,7 @@ import {
 } from '@/lib/contractSync'
 import { truncateId } from '@/lib/stellar'
 import { formatDate, formatRelativeTime } from '@/lib/format'
-import { useNow } from '@/lib/useNow'
+import { useNow } from '@/hooks/useNow'
 import type { SyncStatus } from '@/lib/contractSync'
 
 interface ContractCardProps {
