@@ -202,14 +202,25 @@ export default function ContractsClient() {
 
   useEffect(() => {
     if (!mounted) return
-    const params = new URLSearchParams()
-    if (search.trim()) params.set('q', search.trim())
-    if (networkFilter !== 'all') params.set('network', networkFilter)
-    if (statusFilter !== 'all') params.set('status', statusFilter)
-    if (selectedRuleTypes.length > 0)
-      params.set('ruleTypes', selectedRuleTypes.join(','))
-    if (sortBy !== 'newest') params.set('sort', sortBy)
-    if (viewMode !== 'flat') params.set('view', viewMode)
+    // Start from the existing parameters so unknown ones (e.g. `filter` from
+    // dashboard tiles) survive the URL sync.
+    const params = new URLSearchParams(searchParams?.toString() ?? '')
+
+    const setOrDelete = (key: string, value: string | null) => {
+      if (value) params.set(key, value)
+      else params.delete(key)
+    }
+
+    setOrDelete('q', search.trim() || null)
+    setOrDelete('network', networkFilter !== 'all' ? networkFilter : null)
+    setOrDelete('status', statusFilter !== 'all' ? statusFilter : null)
+    setOrDelete(
+      'ruleTypes',
+      selectedRuleTypes.length > 0 ? selectedRuleTypes.join(',') : null
+    )
+    setOrDelete('sort', sortBy !== 'newest' ? sortBy : null)
+    setOrDelete('view', viewMode !== 'flat' ? viewMode : null)
+    setOrDelete('contractFilter', contractFilter)
 
     const qs = params.toString()
     const newUrl = qs ? `/contracts?${qs}` : '/contracts'
@@ -223,7 +234,9 @@ export default function ContractsClient() {
     search,
     sortBy,
     viewMode,
+    contractFilter,
     mounted,
+    searchParams,
   ])
 
   const filtered = useMemo(() => {
@@ -304,6 +317,25 @@ export default function ContractsClient() {
     () => allContracts.filter((contract) => selectedIds.includes(contract.id)),
     [allContracts, selectedIds]
   )
+
+  const visibleIds = useMemo(
+    () => new Set(filtered.map((contract) => contract.id)),
+    [filtered]
+  )
+
+  const hiddenSelectedCount = useMemo(
+    () => selectedIds.filter((id) => !visibleIds.has(id)).length,
+    [selectedIds, visibleIds]
+  )
+
+  // Drop selections that are no longer visible when filters/search change so
+  // bulk actions never touch contracts the user cannot see.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [visibleIds])
 
   const selectedAlertCount = useMemo(() => {
     if (selectedIds.length === 0) return 0
@@ -429,20 +461,63 @@ export default function ContractsClient() {
     }
   }
 
-  const handlePauseSelected = () => {
-    for (const id of selectedIds) {
-      const contract = allContracts.find((c) => c.id === id)
-      if (contract) {
-        syncSaveContract({ ...contract, enabled: false }, false)
-      }
-    }
+  const handleSetEnabledSelected = async (enabled: boolean) => {
+    const ids = [...selectedIds]
+    const targets = ids
+      .map((id) => allContracts.find((c) => c.id === id))
+      .filter((c): c is WatchedContract => Boolean(c))
+
+    if (targets.length === 0) return
+
+    // Optimistically reflect the new state.
     setAllContracts((prev) =>
-      prev.map((c) =>
-        selectedIds.includes(c.id) ? { ...c, enabled: false } : c
-      )
+      prev.map((c) => (ids.includes(c.id) ? { ...c, enabled } : c))
     )
     setSelectedIds([])
     setSelectionMode(false)
+
+    const results = await Promise.allSettled(
+      targets.map((contract) =>
+        syncSaveContract({ ...contract, enabled }, false)
+      )
+    )
+
+    const failedIds: string[] = []
+    results.forEach((res, index) => {
+      const failed =
+        res.status === 'rejected' ||
+        (res.status === 'fulfilled' && res.value && res.value.ok === false)
+      if (failed) failedIds.push(targets[index].id)
+    })
+
+    if (failedIds.length > 0) {
+      // Restore the real (previous) state for contracts that could not be saved.
+      const failedSet = new Set(failedIds)
+      setAllContracts((prev) =>
+        prev.map((c) =>
+          failedSet.has(c.id) ? { ...c, enabled: !enabled } : c
+        )
+      )
+      showToast(
+        `${failedIds.length} of ${targets.length} contract(s) could not be ${
+          enabled ? 'resumed' : 'paused'
+        }`,
+        'error'
+      )
+    } else {
+      showToast(
+        `${enabled ? 'Resumed' : 'Paused'} ${targets.length} contract(s)`,
+        'success'
+      )
+    }
+  }
+
+  const handlePauseSelected = () => {
+    void handleSetEnabledSelected(false)
+  }
+
+  const handleResumeSelected = () => {
+    void handleSetEnabledSelected(true)
   }
 
   if (!mounted) return <ContractsSkeleton />
@@ -924,6 +999,9 @@ export default function ContractsClient() {
               </button>
               <span className="text-sm text-zinc-400">
                 {selectedIds.length} selected
+                {hiddenSelectedCount > 0
+                  ? `, ${hiddenSelectedCount} hidden`
+                  : ''}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -934,6 +1012,14 @@ export default function ContractsClient() {
                 className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Pause selected
+              </button>
+              <button
+                type="button"
+                onClick={handleResumeSelected}
+                disabled={selectedIds.length === 0}
+                className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Resume selected
               </button>
               <button
                 type="button"
@@ -1087,6 +1173,9 @@ export default function ContractsClient() {
                   <li key={c.id}>
                     {c.label}{' '}
                     <span className="text-zinc-600">({c.network})</span>
+                    {!visibleIds.has(c.id) && (
+                      <span className="ml-1 text-amber-400">(hidden)</span>
+                    )}
                   </li>
                 ))}
               </ul>
