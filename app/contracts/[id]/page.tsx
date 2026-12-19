@@ -21,7 +21,13 @@ import {
   explorerContractUrl,
   validateWebhookUrl,
 } from '@/lib/stellar'
-import { generateWebhookSecret } from '@/lib/webhookSignature'
+import {
+  generateWebhookSecret,
+  rotateWebhookSecret,
+  finishWebhookRotation,
+  isWebhookRotationActive,
+  getWebhookRotationRemainingMs,
+} from '@/lib/webhookSignature'
 import { MAX_LABEL_LENGTH } from '@/lib/importSchema'
 import {
   getWalletNetwork,
@@ -95,6 +101,9 @@ export default function ContractDetailPage({
   const [editedNetwork, setEditedNetwork] =
     useState<WatchedContract['network']>('testnet')
   const [editedWebhookSecret, setEditedWebhookSecret] = useState('')
+  // The secret the contract had when the edit form was opened, so a rotated
+  // value can be detected and saved as a grace-period rotation.
+  const [originalWebhookSecret, setOriginalWebhookSecret] = useState('')
   const [editedWebhookHeaders, setEditedWebhookHeaders] = useState<Record<string, string>>({})
   const [editedWebhookFormat, setEditedWebhookFormat] = useState<WebhookFormat>('json')
   // Re-keys the header editor so it re-reads the stored headers on each open.
@@ -358,6 +367,7 @@ export default function ContractDetailPage({
     setEditedWebhookUrl(contract!.webhook_url)
     setEditedNetwork(contract!.network)
     setEditedWebhookSecret(contract!.webhook_secret ?? '')
+    setOriginalWebhookSecret(contract!.webhook_secret ?? '')
     setEditedWebhookHeaders(contract!.webhook_headers ?? {})
     setEditedWebhookFormat(contract!.webhook_format ?? 'json')
     setMetadataFormKey((key) => key + 1)
@@ -431,16 +441,26 @@ export default function ContractDetailPage({
       }
     }
 
-    const updated: WatchedContract = {
+    const trimmedSecret = editedWebhookSecret.trim()
+    const secretRotated =
+      trimmedSecret !== '' && trimmedSecret !== originalWebhookSecret
+
+    let updated: WatchedContract = {
       ...contract!,
       label: trimmedLabel,
       webhook_url: trimmedWebhookUrl,
       network: editedNetwork,
-      webhook_secret: editedWebhookSecret.trim() || undefined,
+      webhook_secret: trimmedSecret || undefined,
       webhook_headers:
         Object.keys(editedWebhookHeaders).length > 0 ? editedWebhookHeaders : undefined,
       webhook_format: editedWebhookFormat === 'json' ? undefined : editedWebhookFormat,
       updated_at: Date.now(),
+    }
+
+    // Rotating keeps the previous secret valid for a grace period so receivers
+    // have time to switch over instead of failing immediately.
+    if (secretRotated) {
+      updated = rotateWebhookSecret(updated, trimmedSecret)
     }
 
     if (!(await persist(updated, 'metadata'))) {
@@ -465,6 +485,14 @@ export default function ContractDetailPage({
     setContract(updated)
     setShowEditMetadata(false)
     trackEvent('metadata_edit_saved', { contractId: params.id })
+  }
+
+  async function handleFinishRotation() {
+    if (!contract || !isWebhookRotationActive(contract)) return
+    const updated = finishWebhookRotation(contract)
+    if (!(await persist(updated, 'metadata'))) return
+    setContract(updated)
+    showToast('Webhook secret rotation finished', 'success')
   }
 
   function hasMetadataChanges(): boolean {
@@ -1047,6 +1075,28 @@ export default function ContractDetailPage({
               </li>
             ))}
           </ul>
+        )}
+        {isWebhookRotationActive(contract) && (
+          <div
+            data-testid="webhook-rotation-banner"
+            className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>
+              Secret rotation in progress — previous secret still accepted for{' '}
+              {formatRelativeTime(
+                now + getWebhookRotationRemainingMs(contract, now),
+                now
+              )}
+              .
+            </span>
+            <button
+              type="button"
+              onClick={handleFinishRotation}
+              className="px-3 py-1.5 rounded-lg border border-amber-500/40 hover:border-amber-400 text-amber-200 hover:text-amber-100 transition-colors"
+            >
+              Finish rotation
+            </button>
+          </div>
         )}
         <WebhookTestButton
           url={contract.webhook_url}

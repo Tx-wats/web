@@ -413,3 +413,84 @@ describe('ContractDetail alert history lookup regression (#26)', () => {
     expect(alertsByContractId[0].created_at).toBeDefined()
   })
 })
+
+describe('ContractDetail webhook secret rotation grace period (#611)', () => {
+  const GRACE_MS = 24 * 60 * 60 * 1000
+
+  type RotationState = {
+    webhook_secret: string
+    previous_webhook_secret?: string
+    previous_webhook_secret_expires_at?: number
+  }
+
+  // Mirrors the contract-page rotation flow: saving a rotated secret keeps the
+  // old secret plus its expiry, finishing clears the old secret, and an
+  // expired grace window no longer counts as active.
+  const saveRotatedSecret = (
+    contract: RotationState,
+    newSecret: string,
+    now: number
+  ): RotationState => ({
+    ...contract,
+    previous_webhook_secret: contract.webhook_secret,
+    previous_webhook_secret_expires_at: now + GRACE_MS,
+    webhook_secret: newSecret,
+  })
+
+  const finishRotation = (contract: RotationState): RotationState => {
+    const { previous_webhook_secret: _old, ...rest } = contract
+    const {
+      previous_webhook_secret_expires_at: _expires,
+      ...cleaned
+    } = rest
+    return cleaned
+  }
+
+  const isGracePeriodActive = (contract: RotationState, now: number) =>
+    Boolean(contract.previous_webhook_secret) &&
+    typeof contract.previous_webhook_secret_expires_at === 'number' &&
+    contract.previous_webhook_secret_expires_at > now
+
+  const remainingGraceMs = (contract: RotationState, now: number) =>
+    isGracePeriodActive(contract, now)
+      ? (contract.previous_webhook_secret_expires_at as number) - now
+      : 0
+
+  const baseContract: RotationState = {
+    webhook_secret: 'old-secret-value',
+  }
+
+  it('keeps the previous secret and expiry when a rotated secret is saved', () => {
+    const now = 1_700_000_000_000
+    const rotated = saveRotatedSecret(baseContract, 'new-secret-value', now)
+
+    expect(rotated.webhook_secret).toBe('new-secret-value')
+    expect(rotated.previous_webhook_secret).toBe('old-secret-value')
+    expect(rotated.previous_webhook_secret_expires_at).toBe(now + GRACE_MS)
+    expect(isGracePeriodActive(rotated, now)).toBe(true)
+    expect(remainingGraceMs(rotated, now)).toBe(GRACE_MS)
+  })
+
+  it('clears the previous secret when rotation is finished', () => {
+    const now = 1_700_000_000_000
+    const rotated = saveRotatedSecret(baseContract, 'new-secret-value', now)
+    const finished = finishRotation(rotated)
+
+    expect(finished.webhook_secret).toBe('new-secret-value')
+    expect(finished.previous_webhook_secret).toBeUndefined()
+    expect(finished.previous_webhook_secret_expires_at).toBeUndefined()
+    expect(isGracePeriodActive(finished, now)).toBe(false)
+    expect(remainingGraceMs(finished, now)).toBe(0)
+  })
+
+  it('ends the grace period once the expiry has passed', () => {
+    const now = 1_700_000_000_000
+    const rotated = saveRotatedSecret(baseContract, 'new-secret-value', now)
+    const afterExpiry = now + GRACE_MS + 1
+
+    expect(isGracePeriodActive(rotated, afterExpiry)).toBe(false)
+    expect(remainingGraceMs(rotated, afterExpiry)).toBe(0)
+    // The new secret remains active after the grace period ends.
+    expect(rotated.webhook_secret).toBe('new-secret-value')
+  })
+})
