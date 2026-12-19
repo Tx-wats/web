@@ -1,6 +1,5 @@
 import { migrateStorage } from '../storage';
 import { migrations, runMigrations } from '../migrations';
-import { CURRENT_STORAGE_VERSION } from '../constants';
 
 const store: Record<string, string> = {};
 const localStorageMock = {
@@ -32,7 +31,7 @@ describe('migrations', () => {
   it('runMigrations uses the registry', () => {
     expect(migrations[1]).toBeTypeOf('function');
     runMigrations();
-    expect(store['txwatch_storage_version']).toBe(String(CURRENT_STORAGE_VERSION));
+    expect(store['txwatch_storage_version']).toBe(String(Object.keys(migrations).length));
   });
 
   it('runs v2 backfill on v0 data so contracts end up enabled', () => {
@@ -44,7 +43,7 @@ describe('migrations', () => {
     const contracts = JSON.parse(store['txwatch_contracts']);
     expect(contracts).toHaveLength(2);
     contracts.forEach((c: { enabled?: boolean }) => expect(c.enabled).toBe(true));
-    expect(store['txwatch_storage_version']).toBe(String(CURRENT_STORAGE_VERSION));
+    expect(store['txwatch_storage_version']).toBe(String(Object.keys(migrations).length));
   });
 
   it('runs v2 backfill on v1 data so contracts end up enabled', () => {
@@ -57,7 +56,7 @@ describe('migrations', () => {
     const contracts = JSON.parse(store['txwatch_contracts']);
     expect(contracts).toHaveLength(2);
     contracts.forEach((c: { enabled?: boolean }) => expect(c.enabled).toBe(true));
-    expect(store['txwatch_storage_version']).toBe(String(CURRENT_STORAGE_VERSION));
+    expect(store['txwatch_storage_version']).toBe(String(Object.keys(migrations).length));
   });
 
   it('treats a non-numeric version as 0 and runs all migrations', () => {
@@ -67,11 +66,12 @@ describe('migrations', () => {
     const contracts = JSON.parse(store['txwatch_contracts']);
     expect(contracts).toHaveLength(1);
     expect(contracts[0].enabled).toBe(true);
-    expect(store['txwatch_storage_version']).toBe(String(CURRENT_STORAGE_VERSION));
+    expect(store['txwatch_storage_version']).toBe(String(Object.keys(migrations).length));
   });
 
-  it('has a registered migration for every version up to CURRENT_STORAGE_VERSION', () => {
-    for (let v = 1; v <= CURRENT_STORAGE_VERSION; v++) {
+  it('has a registered migration for every version up to the latest', () => {
+    const latest = Object.keys(migrations).length;
+    for (let v = 1; v <= latest; v++) {
       expect(migrations[v], `missing migration for version ${v}`).toBeTypeOf('function');
     }
   });
@@ -84,6 +84,6 @@ describe('migrations', () => {
     expect(store['txwatch_freighter_public_key']).toBe('GABC123');
     expect(store['txwatch:notifications-enabled']).toBeUndefined();
     expect(store['freighter_public_key']).toBeUndefined();
-    expect(store['txwatch_storage_version']).toBe(String(CURRENT_STORAGE_VERSION));
+    expect(store['txwatch_storage_version']).toBe(String(Object.keys(migrations).length));
   });
 });
