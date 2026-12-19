@@ -27,11 +27,11 @@ import { buildTestWebhookPayload } from '@/lib/api'
 const CID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4'
 let ip = 0
 
-const request = (url: string) => {
+const request = (url: string, network: 'testnet' | 'mainnet' = 'testnet') => {
   const text = JSON.stringify({
     url,
     body: JSON.stringify(
-      buildTestWebhookPayload({ contractId: CID, network: 'testnet' })
+      buildTestWebhookPayload({ contractId: CID, network })
     ),
   })
   return {
@@ -157,5 +157,34 @@ describe('POST /api/test-webhook delivery errors (#402)', () => {
     const res = await POST(request('https://hooks.example.com/x'))
     expect(res.status).toBe(504)
     expect((await res.json()).error).toBe('Webhook request timed out')
+  })
+})
+
+describe('POST /api/test-webhook URL policy (#620)', () => {
+  it('rejects a URL with a username and password', async () => {
+    const res = await POST(request('https://user:pw@hooks.example.com/x'))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(
+      'Remove the username and password from the URL.'
+    )
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('rejects plain http:// on mainnet', async () => {
+    const res = await POST(
+      request('http://hooks.example.com/x', 'mainnet')
+    )
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(
+      'Plain http:// webhooks are not allowed on mainnet. Use https://.'
+    )
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('still delivers plain http:// on testnet', async () => {
+    redirect(200, null)
+    const res = await POST(request('http://hooks.example.com/x', 'testnet'))
+    expect(res.status).toBe(200)
+    expect(deliver).toHaveBeenCalledTimes(1)
   })
 })
