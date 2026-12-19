@@ -1,5 +1,11 @@
 import type { AlertRule, Network, WatchedContract } from '@/types'
-import { isAlertRuleType, isWebhookFormat, parseAlertRule } from '@/types'
+import {
+  isAlertRuleType,
+  isWebhookFormat,
+  parseAlertRule,
+  parseWebhookSecretPrevious,
+  parseWebhookSecretPreviousExpiresAt,
+} from '@/types'
 import { parseWebhookHeaders } from '@/lib/webhookHeaders'
 import {
   isValidContractId,
@@ -289,6 +295,18 @@ export function validateContractEntry(
   }
   if (isWebhookFormat(e.webhook_format) && e.webhook_format !== 'json') {
     contract.webhook_format = e.webhook_format
+  }
+  const previousSecret = parseWebhookSecretPrevious(e.webhook_secret_previous)
+  const previousExpiresAt = parseWebhookSecretPreviousExpiresAt(
+    e.webhook_secret_previous_expires_at
+  )
+  if (
+    previousSecret !== undefined &&
+    previousExpiresAt !== undefined &&
+    previousExpiresAt > now
+  ) {
+    contract.webhook_secret_previous = previousSecret
+    contract.webhook_secret_previous_expires_at = previousExpiresAt
   }
   return contract
 }
