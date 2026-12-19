@@ -45,7 +45,10 @@ export function summarizeAlert(payload: AlertPayload): string {
     `Transaction: ${payload.transaction_hash}`,
   ]
   if (payload.function_name) lines.push(`Function: ${payload.function_name}`)
-  if (payload.amount !== undefined) lines.push(`Amount: ${payload.amount} XLM`)
+  if (payload.amount !== undefined) {
+    const asset = payload.asset_label ?? 'XLM'
+    lines.push(`Amount: ${payload.amount} ${asset}`)
+  }
   lines.push(`Horizon: ${payload.horizon_link}`)
   return lines.join('\n')
 }
