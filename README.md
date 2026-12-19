@@ -504,3 +504,6 @@ Please report vulnerabilities using the private process in [SECURITY.md](./SECUR
 
 <!-- handsoff-issue-336 -->
 - #336: `saveContract` Declares `const updated` Twice
+
+<!-- handsoff-issue-339 -->
+- #339: `app/contracts/ContractsClient.tsx` Fails to Parse at Line 191
