@@ -499,3 +499,8 @@ Apache License 2.0. See [LICENSE](./LICENSE) for the full text.
 ## Security
 
 Please report vulnerabilities using the private process in [SECURITY.md](./SECURITY.md).
+
+## Handsoff notes
+
+<!-- handsoff-issue-336 -->
+- #336: `saveContract` Declares `const updated` Twice
