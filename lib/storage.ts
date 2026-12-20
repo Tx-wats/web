@@ -207,7 +207,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {
@@ -701,7 +700,14 @@ export function addAlert(
       .slice()
       .sort((a, b) => b.timestamp - a.timestamp)
       .slice(0, cap - 1)
-    save(ALERTS_KEY, [...others, ...newest, normalizedAlert])
+    const nextAlerts = [...others, ...newest, normalizedAlert]
+    save(ALERTS_KEY, nextAlerts)
+    // This per-contract cap trims `sameContract` down to `newest`, which is
+    // a prune just like trimAlertsToRetention/pruneOldAlerts - subscribers
+    // to the alerts-pruned event (e.g. UI showing "N alerts pruned") must
+    // be notified here too, not just via the generic storage-change event.
+    const prune = computePruneResult(sameContract, newest)
+    if (prune.prunedCount > 0) notifyAlertsPruned(prune)
   } else {
     save(ALERTS_KEY, [...existing, normalizedAlert])
   }
