@@ -8,6 +8,11 @@ import {
 import { HORIZON_URLS } from './stellar'
 import { safeParseStorage, storageLogger } from './storageLogger'
 import {
+  DEFAULT_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  normalizeRetentionDays,
+} from './retentionConfig'
+import {
   CONTRACTS_KEY,
   ALERTS_KEY,
   STORAGE_VERSION_KEY,
@@ -75,7 +80,6 @@ function load<T>(key: string): T[] {
 const STORAGE_QUOTA_BYTES = 5 * 1024 * 1024
 const MAX_ALERTS_PER_CONTRACT = 500
 export const MAX_RULES_PER_CONTRACT = 20
-const DEFAULT_RETENTION_DAYS = 90
 const ALERTS_PRUNED_EVENT = 'txwatch:alerts-pruned'
 
 export interface AlertPruneResult {
@@ -125,16 +129,20 @@ export function setMaxAlertsPerContract(cap: number): void {
 }
 
 export function getRetentionDays(): number {
-  const raw = Number(getStorage()?.getItem(RETENTION_KEY))
-  return Number.isFinite(raw) && raw >= 1
-    ? Math.floor(raw)
-    : DEFAULT_RETENTION_DAYS
+  const raw = getStorage()?.getItem(RETENTION_KEY)
+  return raw === null || raw === undefined
+    ? DEFAULT_RETENTION_DAYS
+    : normalizeRetentionDays(Number(raw))
 }
 
 export function setRetentionDays(days: number) {
   const storage = getStorage()
-  if (!storage || !Number.isFinite(days) || days < 1) return
-  setTrackedItem(storage, RETENTION_KEY, String(Math.floor(days)))
+  if (!storage || !Number.isFinite(days) || days < MIN_RETENTION_DAYS) return
+  setTrackedItem(
+    storage,
+    RETENTION_KEY,
+    String(normalizeRetentionDays(days))
+  )
   pruneOldAlerts()
 }
 
