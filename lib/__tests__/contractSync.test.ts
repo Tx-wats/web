@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import {
   syncSaveContract, syncDeleteContract, refreshContracts, getSyncStatuses,
+  getSyncQueue, retryContractSync,
   onContractsChange,
 } from '../contractSync'
 import * as storage from '../storage'
@@ -304,6 +305,25 @@ describe('contractSync', () => {
     expect(urls[0]).toContain('limit=')
     expect(urls[1]).toContain('cursor=cur-1')
     expect(urls[2]).toContain('cursor=cur-2')
+  })
+
+  it('#373: a never-synced local-only contract is enqueued as create, not update', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+    // Save offline: the POST never reaches the server.
+    ;(fetch as any).mockRejectedValue(new Error('offline'))
+    await syncSaveContract(c('local'), true)
+
+    // Server never saw it, so it is absent from the list response.
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => [] })
+    const r = await refreshContracts()
+
+    expect(r.contracts.map((x) => x.id)).toContain('local')
+    expect(getSyncQueue().local?.op).toBe('create')
+
+    // A manual retry must POST (create), not PUT (update).
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+    await retryContractSync('local')
+    expect((fetch as any).mock.calls.at(-1)[1].method).toBe('POST')
   })
 
   it('refresh resumes from the saved cursor after an interrupted load', async () => {
