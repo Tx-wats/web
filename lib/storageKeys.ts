@@ -76,6 +76,12 @@ export const USER_DISCONNECTED_KEY = 'txwatch_user_disconnected'
 /** UI theme preference (dark/light). */
 export const THEME_STORAGE_KEY = 'txwatch_theme'
 
+/** Resume cursor for an interrupted paginated contracts refresh. */
+export const CONTRACT_SYNC_CURSOR_KEY = 'txwatch_contract_sync_cursor'
+
+/** Per-contract idempotency keys used by create retries (#654). */
+export const IDEMPOTENCY_KEY = 'txwatch_idempotency_keys'
+
 /**
  * Frozen list of every storage key managed by the application.
  *
@@ -99,6 +105,8 @@ export const TXWATCH_KEYS = Object.freeze([
   API_KEY_SESSION_KEY,
   USER_DISCONNECTED_KEY,
   THEME_STORAGE_KEY,
+  CONTRACT_SYNC_CURSOR_KEY,
+  IDEMPOTENCY_KEY,
   WEBHOOK_SECRET_PREVIOUS_KEY,
   WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY,
 ] as const)

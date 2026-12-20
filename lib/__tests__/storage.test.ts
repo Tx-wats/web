@@ -506,6 +506,20 @@ describe('clearTxWatchStorage', () => {
     expect(localStorage.getItem(STORAGE_KEYS.contracts)).toBeNull()
     expect(localStorage.getItem(STORAGE_KEYS.alerts)).not.toBeNull()
   })
+
+  it('leaves no registered txwatch_* key, local or session, after a full reset (#368)', async () => {
+    const s = await import('../storage')
+    const { TXWATCH_KEYS } = await import('../storageKeys')
+    for (const key of TXWATCH_KEYS) {
+      localStorage.setItem(key, 'x')
+      sessionStorage.setItem(key, 'x')
+    }
+    s.clearTxWatchStorage()
+    for (const key of TXWATCH_KEYS) {
+      expect(localStorage.getItem(key)).toBeNull()
+      expect(sessionStorage.getItem(key)).toBeNull()
+    }
+  })
 })
 
 describe('exportAllStorageData', () => {

@@ -636,6 +636,15 @@ export function exportAllStorageData(): Record<string, string> {
   return data
 }
 
+/** Fired on window in this tab when TxWatch data is reset (#368). */
+export const TXWATCH_RESET_EVENT = 'txwatch:reset'
+
+/**
+ * Written then immediately removed from localStorage to trigger a native
+ * cross-tab `storage` event, so other open tabs can react to a reset (#368).
+ */
+const RESET_BROADCAST_KEY = 'txwatch_reset_broadcast'
+
 export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
   const targets = keys.filter((key) => TXWATCH_KEYS.includes(key))
   invalidateStorageSize()
@@ -658,6 +667,37 @@ export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
         // best effort
       }
     }
+  }
+
+  if (typeof window !== 'undefined') {
+    // Same-tab listeners (sync queue, notification state, the page itself).
+    window.dispatchEvent(new Event(TXWATCH_RESET_EVENT))
+    // Cross-tab listeners: removing the key right after setting it still
+    // fires a native `storage` event in every *other* tab on this origin.
+    try {
+      window.localStorage.setItem(RESET_BROADCAST_KEY, String(Date.now()))
+      window.localStorage.removeItem(RESET_BROADCAST_KEY)
+    } catch {
+      // best effort
+    }
+  }
+}
+
+/**
+ * Subscribe to a TxWatch data reset, in this tab and in other open tabs.
+ * Returns an unsubscribe function.
+ */
+export function onTxWatchReset(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handleReset = () => callback()
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === RESET_BROADCAST_KEY) callback()
+  }
+  window.addEventListener(TXWATCH_RESET_EVENT, handleReset)
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    window.removeEventListener(TXWATCH_RESET_EVENT, handleReset)
+    window.removeEventListener('storage', handleStorage)
   }
 }
 
