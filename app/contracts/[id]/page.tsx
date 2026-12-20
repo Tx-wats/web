@@ -16,6 +16,7 @@ import {
   getAlerts,
   getContracts,
   deleteAlertsByNetwork,
+  getMaxAlertsPerContract,
 } from '@/lib/storage'
 import {
   truncateId,
@@ -1116,6 +1117,13 @@ export default function ContractDetailPage({
           <NotificationToggle />
         </div>
 
+        {alerts.length >= getMaxAlertsPerContract() && (
+          <p className="text-xs text-amber-400">
+            This contract has reached the alert cap ({getMaxAlertsPerContract()}). Older
+            alerts are being dropped as new ones arrive; raise the cap in Settings to keep
+            more history.
+          </p>
+        )}
         <WebhookLog alerts={alerts} network={contract.network} />
       </div>
     </div>

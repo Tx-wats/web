@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
+import AlertCapSetting from '@/components/AlertCapSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage'
@@ -96,6 +97,7 @@ export default function SettingsPage() {
       <h1 className="text-2xl font-bold">Settings</h1>
       <ContractImportExport />
       <RetentionSetting />
+      <AlertCapSetting />
       <ApiKeySetting />
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">API Key</h2>
