@@ -24,6 +24,26 @@ function getStorage(): Storage | undefined {
   return (globalThis as unknown as { localStorage?: Storage }).localStorage
 }
 
+// Pages (e.g. ContractsClient) read storage from their own `useEffect` on
+// mount. That effect is not guaranteed to run after `StorageBootstrap`'s
+// effect in all component-tree shapes, so a page could read pre-migration
+// data on first load. To make this safe regardless of effect ordering, any
+// module can register a migration runner here and every read/write path
+// (`load`/`save`) ensures it has run - at most once - before touching
+// storage.
+let migrationRunner: (() => void) | null = null
+let migrationsEnsured = false
+
+export function registerMigrationRunner(fn: () => void): void {
+  migrationRunner = fn
+}
+
+function ensureMigrationsRun(): void {
+  if (migrationsEnsured) return
+  migrationsEnsured = true
+  migrationRunner?.()
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -52,6 +72,7 @@ function isValidEntry(key: string, value: unknown): boolean {
 }
 
 function load<T>(key: string): T[] {
+  ensureMigrationsRun()
   const storage = getStorage()
   if (!storage) return []
   const parsed = safeParseStorage<unknown>(key, [])
@@ -296,6 +317,7 @@ function save<T>(key: string, data: T[]): boolean {
 }
 
 function saveInternal<T>(key: string, data: T[]): boolean {
+  ensureMigrationsRun()
   const storage = getStorage()
   if (!storage) return false
 
