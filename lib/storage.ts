@@ -187,7 +187,39 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
+/** Quota assumed for `txwatch_*` localStorage usage (#371). */
+export const TXWATCH_STORAGE_QUOTA_BYTES = STORAGE_QUOTA_BYTES
+
+/** Bytes used by a single localStorage key, or 0 if absent/unavailable. */
+function getKeySize(key: string): number {
+  const storage = getStorage()
+  if (!storage) return 0
+  const value = storage.getItem(key)
+  if (value === null) return 0
+  return entrySize(key, value)
+}
+
+export interface StorageUsageBreakdown {
+  /** Bytes used by the contracts cache. */
+  contractsBytes: number
+  /** Bytes used by alert history. */
+  alertsBytes: number
+  /** Total bytes used across all `txwatch_*` keys. */
+  totalBytes: number
+  /** Assumed total quota in bytes. */
+  quotaBytes: number
+}
+
+/** Bytes used by TxWatch's own storage keys, broken out for the Settings page (#371). */
+export function getStorageUsageBreakdown(): StorageUsageBreakdown {
+  return {
+    contractsBytes: getKeySize(CONTRACTS_KEY),
+    alertsBytes: getKeySize(ALERTS_KEY),
+    totalBytes: getStorageSize(),
+    quotaBytes: STORAGE_QUOTA_BYTES,
+  }
+}
+
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {

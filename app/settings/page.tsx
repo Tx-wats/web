@@ -5,8 +5,13 @@ import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
+import StorageUsageMeter from '@/components/StorageUsageMeter'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
 import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
+import {
+  getWebhookSecretPreviousExpiry,
+  finishWebhookSecretRotation,
+} from '@/lib/webhookSecrets'
 
 export default function SettingsPage() {
   const [apiKey, setApiKeyState] = useState('')
@@ -14,10 +19,12 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [previousSecretExpiry, setPreviousSecretExpiry] = useState<number | null>(null)
 
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
   useEffect(() => {
@@ -62,17 +69,7 @@ export default function SettingsPage() {
     } finally {
       setTesting(false)
     }
-import {
-  getWebhookSecretPreviousExpiry,
-  finishWebhookSecretRotation,
-} from '@/lib/webhookSecrets'
-
-export default function SettingsPage() {
-  const [previousSecretExpiry, setPreviousSecretExpiry] = useState<number | null>(null)
-
-  useEffect(() => {
-    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
-  }, [])
+  }
 
   const handleFinishRotation = () => {
     finishWebhookSecretRotation()
@@ -182,6 +179,7 @@ export default function SettingsPage() {
       </section>
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Data Management</h2>
+        <StorageUsageMeter />
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
