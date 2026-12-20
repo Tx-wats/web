@@ -83,7 +83,10 @@ export interface AlertPruneResult {
   oldestPrunedTimestamp: number | null
 }
 
-const NO_PRUNE: AlertPruneResult = { prunedCount: 0, oldestPrunedTimestamp: null }
+const NO_PRUNE: AlertPruneResult = {
+  prunedCount: 0,
+  oldestPrunedTimestamp: null,
+}
 
 function notifyAlertsPruned(result: AlertPruneResult) {
   if (result.prunedCount <= 0) return
@@ -113,7 +116,6 @@ function computePruneResult(
   }
   return { prunedCount, oldestPrunedTimestamp }
 }
-=======
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()
@@ -187,7 +189,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {
@@ -496,11 +497,22 @@ export function saveContract(contract: WatchedContract): boolean {
     throw new DuplicateContractError(contract.contract_id, contract.network)
   }
 
-  if (Array.isArray(contract.rules) && contract.rules.length > MAX_RULES_PER_CONTRACT) {
-    throw new MaxRulesPerContractError(contract.id, contract.rules.length, MAX_RULES_PER_CONTRACT)
+  if (
+    Array.isArray(contract.rules) &&
+    contract.rules.length > MAX_RULES_PER_CONTRACT
+  ) {
+    throw new MaxRulesPerContractError(
+      contract.id,
+      contract.rules.length,
+      MAX_RULES_PER_CONTRACT
+    )
   }
 
-  const updated = { ...contract, enabled: contract.enabled ?? true, updated_at: Date.now() }
+  const updated = {
+    ...contract,
+    enabled: contract.enabled ?? true,
+    updated_at: Date.now(),
+  }
   const updated = {
     ...contract,
     enabled: contract.enabled ?? true,

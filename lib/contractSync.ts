@@ -119,64 +119,6 @@ function clearIdempotencyKey(contractId: string) {
     // best-effort
   }
 }
->>>> REPLACE
-
-<<<<<<< SEARCH
-const inFlight = new Set<string>()
-
-/**
- * Push one contract to the API. On failure the operation is queued with
- * backoff; on success any queued operation for the same contract version is
- * cleared.
- */
-async function pushContract(
-  op: PendingSync['op'],
-  contract: WatchedContract,
-  priorAttempts: number
-): Promise<SyncResult> {
-  // What is queued now is superseded by this push; anything queued while it
-  // is in flight is newer and must be kept.
-  const queuedBefore = JSON.stringify(getSyncQueue()[contract.id]?.contract)
-  inFlight.add(contract.id)
-  try {
-    await (op === 'create'
-      ? createContract(contract)
-      : updateContract(contract))
-    updateQueue((queue) => {
-      if (
-        queue[contract.id] &&
-        JSON.stringify(queue[contract.id].contract) === queuedBefore
-      ) {
-        delete queue[contract.id]
-      }
-    })
-    setStatus(contract.id, { state: 'synced', at: Date.now() })
-    return { ok: true }
-  } catch (e) {
-    const attempts = priorAttempts + 1
-    updateQueue((queue) => {
-      queue[contract.id] = {
-        op,
-        contract,
-        attempts,
-        nextAttemptAt: Date.now() + syncRetryDelay(attempts),
-      }
-    })
-    const error = errMsg(e)
-    setStatus(contract.id, {
-      state: 'error',
-      error:
-        attempts >= SYNC_MAX_ATTEMPTS
-          ? `${error} (gave up after ${attempts} attempts)`
-          : error,
-      at: Date.now(),
-    })
-    return { ok: false, error }
-  } finally {
-    inFlight.delete(contract.id)
-  }
-}
-=======
 /** In-flight push promises per contract id, awaited before deletes (#653). */
 const inFlight = new Map<string, Promise<SyncResult>>()
 
@@ -209,7 +151,11 @@ function retryAfterMs(e: unknown): number | undefined {
   if (!e || typeof e !== 'object') return undefined
   const anyErr = e as { retryAfter?: unknown; headers?: unknown }
   let raw: unknown = anyErr.retryAfter
-  if (raw === undefined && anyErr.headers && typeof anyErr.headers === 'object') {
+  if (
+    raw === undefined &&
+    anyErr.headers &&
+    typeof anyErr.headers === 'object'
+  ) {
     const headers = anyErr.headers as Record<string, unknown>
     raw = headers['retry-after'] ?? headers['Retry-After']
   }
@@ -603,9 +549,10 @@ export async function resolveConflict(
 }
 
 /** Return both versions of a conflicted contract for side-by-side comparison. */
-export function getConflictVersions(
-  id: string
-): { local?: WatchedContract; server?: WatchedContract } {
+export function getConflictVersions(id: string): {
+  local?: WatchedContract
+  server?: WatchedContract
+} {
   const status = getSyncStatuses()[id]
   if (status?.state !== 'conflict') return {}
   return { local: status.local, server: status.server }
@@ -754,25 +701,20 @@ export async function refreshContracts(): Promise<{
       cursor = page.nextCursor
     }
 
-    const remoteIds = new Set(fetched.map((c) => c.id))
-    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
-    replaceContracts([...fetched, ...localOnly])
-    fetched.forEach((c) => {
-    const remote = await listContracts()
     const queue = getSyncQueue()
     const local = getContracts()
     const localById = new Map(local.map((c) => [c.id, c]))
-    const remoteIds = new Set(remote.map((c) => c.id))
+    const remoteIds = new Set(fetched.map((c) => c.id))
     const localOnly = local.filter((c) => !remoteIds.has(c.id))
     // Keep the local version of any contract with a queued change so an
     // unsent offline edit is not replaced by the server copy (#650).
-    const merged = remote.map((c) => {
+    const merged = fetched.map((c) => {
       const pending = queue[c.id]
       if (!pending) return c
       return localById.get(c.id) ?? pending.contract
     })
     replaceContracts([...merged, ...localOnly])
-    remote.forEach((c) => {
+    fetched.forEach((c) => {
       if (queue[c.id]) {
         setStatus(c.id, {
           state: 'error',

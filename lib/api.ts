@@ -1,5 +1,3 @@
-import { validateContractEntry } from "./validation";
-import type { WatchedContract } from "./types";
 import { horizonUrl, isValidContractId } from '@/lib/stellar'
 import { SIGNATURE_HEADER, signWebhookPayload } from './webhookSignature'
 import { formatThresholdXlm } from './format'
@@ -7,31 +5,10 @@ import { selectTestDeliveryHeaders } from './webhookHeaders'
 import { formatWebhookBody } from './webhookFormat'
 import { sanitizeBodySnippet } from './bodySnippet'
 import { getAuthorizationHeader, notifyAuthRequired } from './apiAuth'
-import type {
-  AlertPayload,
-  AlertRule,
-  Network,
-  WebhookFormat,
-} from '@/types'
+import type { AlertPayload, AlertRule, Network, WebhookFormat } from '@/types'
 import { isValidFunctionName } from '@/lib/soroban'
 import { largeTransferAssetLabel } from '@/types'
-import type { AlertPayload, AlertRule, Network } from '@/types'
 
-// ... existing imports and code above remain unchanged ...
-
-export async function pushContract(
-  contract: WatchedContract,
-  syncStatus: Record<string, SyncStatus>,
-): Promise<void> {
-  const isNew = !contract.id;
-
-  const serverRecord = isNew
-    ? await createContract(contract)
-    : await updateContract(contract);
-
-  const validated = validateContractEntry(serverRecord);
-  if (!validated) {
-    return;
 /**
  * Whether the app is running in API mode, i.e. a backend API URL is
  * configured. Single source of truth for API-mode detection.
@@ -72,11 +49,7 @@ export class ApiError extends Error {
  */
 export function isRetryableError(error: unknown): boolean {
   if (error instanceof ApiError) {
-    return (
-      error.status === 408 ||
-      error.status === 429 ||
-      error.status >= 500
-    )
+    return error.status === 408 || error.status === 429 || error.status >= 500
   }
   // Network errors and timeouts surface as plain Errors (no status).
   return true
@@ -261,7 +234,10 @@ export async function fetchListPage<T>(
   params: ListPageParams = {},
   options?: RequestInit & { timeoutMs?: number }
 ): Promise<ListPage<T>> {
-  const body = await apiFetch<unknown>(`${path}${buildListQuery(params)}`, options)
+  const body = await apiFetch<unknown>(
+    `${path}${buildListQuery(params)}`,
+    options
+  )
   return normalizeListPage<T>(body)
 }
 
@@ -405,8 +381,7 @@ export function buildTestWebhookPayload({
     payload.amount = rule.threshold_xlm
   } else if (rule?.type === 'FunctionCalled') {
     payload.function_name = rule.function_name.trim()
-  } else if (rule?.type === 'AdminFunctionCalled') {
-    payload.function_name = rule.function_names[0]?.trim()
+  }
 
   // Rule-specific fields match the variant tx-watch-core emits for that rule.
   switch (rule?.type) {
@@ -436,6 +411,8 @@ export function buildTestWebhookPayload({
  */
 export interface SyncRetryEntry {
   nextAttemptAt: number
+}
+
 export function ruleFromPayload(payload: AlertPayload): AlertRule | undefined {
   switch (payload.rule_triggered) {
     case 'LargeTransfer':
@@ -458,27 +435,28 @@ export function ruleFromPayload(payload: AlertPayload): AlertRule | undefined {
     default:
       return undefined
   }
+}
 
-  const localKey = contract.id ?? contract.localId;
-  const serverKey = validated.id ?? localKey;
-
-  if (serverKey !== localKey) {
-    delete cache[localKey];
-    cache[serverKey] = validated;
-
-    const status = syncStatus[localKey];
-    if (status) {
-      delete syncStatus[localKey];
-      syncStatus[serverKey] = status;
-    }
-  } else {
-    cache[serverKey] = validated;
 /** localStorage key holding the pending sync-retry queue. */
 export const SYNC_RETRY_QUEUE_KEY = 'sync-retry-queue'
 
 /** Read the pending sync-retry queue from localStorage, tolerating bad data. */
 export function readSyncRetryQueue(): SyncRetryEntry[] {
   if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(SYNC_RETRY_QUEUE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (entry): entry is SyncRetryEntry =>
+        entry != null && typeof entry.nextAttemptAt === 'number'
+    )
+  } catch {
+    return []
+  }
+}
+
 /**
  * How far a test payload's `timestamp` (ms) may be from server time before
  * the proxy refuses to forward it (#401): 5 minutes, the same window
@@ -506,7 +484,11 @@ export interface ParseCanonicalTestPayloadOptions {
 export function parseCanonicalTestPayload(
   body: string,
   format: WebhookFormat = 'json',
-  sentPayload?: unknown
+  sentPayload?: unknown,
+  {
+    now = Date.now(),
+    maxSkewMs = TEST_PAYLOAD_MAX_SKEW_MS,
+  }: ParseCanonicalTestPayloadOptions = {}
 ): AlertPayload | null {
   if (format !== 'json') {
     // Slack/Discord bodies hold only a summary, so the alert arrives as
@@ -516,51 +498,12 @@ export function parseCanonicalTestPayload(
     if (!alert) return null
     return formatWebhookBody(alert, format) === body ? alert : null
   }
-  {
-    now = Date.now(),
-    maxSkewMs = TEST_PAYLOAD_MAX_SKEW_MS,
-  }: ParseCanonicalTestPayloadOptions = {}
-): AlertPayload | null {
   let p: Record<string, unknown>
   try {
-    const raw = window.localStorage.getItem(SYNC_RETRY_QUEUE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (entry): entry is SyncRetryEntry =>
-        entry != null && typeof entry.nextAttemptAt === 'number'
-    )
+    p = JSON.parse(body)
   } catch {
-    return []
+    return null
   }
-}
-
-/**
- * Starts the sync-retry runner. Returns a cleanup function that stops the
- * runner and removes all listeners/timers.
- *
- * Behaviour (issue #382):
- * - No-op when the API is not configured.
- * - Schedules a single timer for the earliest `nextAttemptAt` instead of
- *   polling on a fixed interval.
- * - Re-arms when the queue changes (storage events and a custom event).
- * - Pauses while the tab is hidden and resumes when it becomes visible.
- */
-export function startSyncRetries(
-  onRetry: (entry: SyncRetryEntry) => void = () => {}
-): () => void {
-  if (typeof window === 'undefined' || !isApiConfigured()) {
-    return () => {}
-  }
-
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let stopped = false
-
-  const clearTimer = () => {
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
   if (typeof p !== 'object' || p === null || Array.isArray(p)) return null
   if (p.is_test !== true) return null
   if (typeof p.contract_id !== 'string' || !isValidContractId(p.contract_id))
@@ -594,6 +537,80 @@ export function startSyncRetries(
     transactionHash: payload.transaction_hash,
   })
   return canonicalJson(rebuilt) === canonicalJson(payload) ? payload : null
+}
+
+/**
+ * Starts the sync-retry runner. Returns a cleanup function that stops the
+ * runner and removes all listeners/timers.
+ *
+ * Behaviour (issue #382):
+ * - No-op when the API is not configured.
+ * - Schedules a single timer for the earliest `nextAttemptAt` instead of
+ *   polling on a fixed interval.
+ * - Re-arms when the queue changes (storage events and a custom event).
+ * - Pauses while the tab is hidden and resumes when it becomes visible.
+ */
+export function startSyncRetries(
+  onRetry: (entry: SyncRetryEntry) => void = () => {}
+): () => void {
+  if (typeof window === 'undefined' || !isApiConfigured()) {
+    return () => {}
+  }
+
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let stopped = false
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const runDue = () => {
+    timer = null
+    if (stopped || document.hidden) return
+    const now = Date.now()
+    const queue = readSyncRetryQueue()
+    for (const entry of queue) {
+      if (entry.nextAttemptAt <= now) onRetry(entry)
+    }
+    arm()
+  }
+
+  const arm = () => {
+    clearTimer()
+    if (stopped || document.hidden) return
+    const queue = readSyncRetryQueue()
+    if (queue.length === 0) return
+    const earliest = queue.reduce(
+      (min, entry) => Math.min(min, entry.nextAttemptAt),
+      Number.POSITIVE_INFINITY
+    )
+    const delay = Math.max(0, earliest - Date.now())
+    timer = setTimeout(runDue, delay)
+  }
+
+  const onVisibilityChange = () => {
+    if (document.hidden) clearTimer()
+    else arm()
+  }
+
+  const onQueueChange = () => arm()
+
+  window.addEventListener('storage', onQueueChange)
+  window.addEventListener('sync-retry-queue-changed', onQueueChange)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
+  arm()
+
+  return () => {
+    stopped = true
+    clearTimer()
+    window.removeEventListener('storage', onQueueChange)
+    window.removeEventListener('sync-retry-queue-changed', onQueueChange)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
 }
 
 interface SendTestWebhookTransport {
@@ -656,36 +673,15 @@ export async function sendTestWebhook(
     }
   }
 
-  const runDue = () => {
-    timer = null
-    if (stopped || document.hidden) return
-    const now = Date.now()
-    const queue = readSyncRetryQueue()
-    for (const entry of queue) {
-      if (entry.nextAttemptAt <= now) onRetry(entry)
+  const onTimeoutAbort = () => {
+    if (!combinedController.signal.aborted) {
+      combinedController.abort(internalController.signal.reason)
     }
-    arm()
   }
+  externalSignal?.addEventListener('abort', onCallerAbort)
+  internalController.signal.addEventListener('abort', onTimeoutAbort)
+  const signal = combinedController.signal
 
-  const arm = () => {
-    clearTimer()
-    if (stopped || document.hidden) return
-    const queue = readSyncRetryQueue()
-    if (queue.length === 0) return
-    const earliest = queue.reduce(
-      (min, entry) => Math.min(min, entry.nextAttemptAt),
-      Number.POSITIVE_INFINITY
-    )
-    const delay = Math.max(0, earliest - Date.now())
-    timer = setTimeout(runDue, delay)
-  }
-
-  const onVisibilityChange = () => {
-    if (document.hidden) clearTimer()
-    else arm()
-  }
-
-  const onQueueChange = () => arm()
   try {
     const body =
       format === 'json'
@@ -744,18 +740,19 @@ export async function sendTestWebhook(
       }
     }
 
-  window.addEventListener('storage', onQueueChange)
-  window.addEventListener('sync-retry-queue-changed', onQueueChange)
-  document.addEventListener('visibilitychange', onVisibilityChange)
-
-  arm()
-
-  return () => {
-    stopped = true
-    clearTimer()
-    window.removeEventListener('storage', onQueueChange)
-    window.removeEventListener('sync-retry-queue-changed', onQueueChange)
-    document.removeEventListener('visibilitychange', onVisibilityChange)
+    // Direct fetch (tests / server-side callers): no CORS proxy involved.
+    const start = Date.now()
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers,
+      body,
+      signal,
+    })
+    const durationMs = Date.now() - start
+    const bodySnippet = await res
+      .text()
+      .then((t) => t.slice(0, 500))
+      .catch(() => null)
     // The status is reported back rather than thrown on, so callers can show
     // the actual code; a non-2xx is still a failed delivery.
     return { status: res.status, ok: res.ok, durationMs, bodySnippet }

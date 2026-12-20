@@ -104,7 +104,6 @@ export default function FreighterConnect({
     syncNetwork()
 
     const unsubscribe = subscribeWallet((key, eventNetwork) => {
-    const unsubscribe = subscribeWallet((key) => {
       if (key) {
         setMissingExtension(false)
         // Prefer the network delivered on the event so the pill updates as soon

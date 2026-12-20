@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Network } from '@/types'
-import { getWalletNetwork, networkMismatchWarning, readFreighterConnection } from '@/lib/freighter'
-import { subscribeWallet } from '@/lib/walletEvents'
 import {
+  getWalletNetwork,
   networkMismatchWarning,
   readFreighterConnection,
 } from '@/lib/freighter'
+import { subscribeWallet } from '@/lib/walletEvents'
 
 /**
  * Warns when the connected wallet's network does not match the selected
@@ -28,19 +28,10 @@ export function useNetworkMismatchWarning(
     const connection = await readFreighterConnection()
     if (!connection.available || !connection.connected) {
       // No extension or no connected wallet: nothing to compare against.
-      setNetworkWarning(null)
-      setWalletUnavailable(false)
-      return
+      return null
     }
-    try {
-      const walletNetwork = await getWalletNetwork()
-      setNetworkWarning(networkMismatchWarning(walletNetwork, network))
-      setWalletUnavailable(false)
-    } catch {
-      // Locked wallet, revoked permission, or other Freighter error: the
-      // network could not be determined, so surface it instead of staying silent.
-    if (!connection?.publicKey || !connection.network) return null
-    return networkMismatchWarning(connection.network, network)
+    const walletNetwork = await getWalletNetwork()
+    return networkMismatchWarning(walletNetwork, network)
   }, [network])
 
   const checkNetworkMismatch = useCallback(async () => {
@@ -56,23 +47,12 @@ export function useNetworkMismatchWarning(
     let active = true
 
     async function run() {
-      const connection = await readFreighterConnection()
-      if (!connection.available || !connection.connected) {
-        if (active) {
-          setNetworkWarning(null)
-          setWalletUnavailable(false)
-        }
-        return
-      }
-      try {
-        const walletNetwork = await getWalletNetwork()
-        if (active) {
-          setNetworkWarning(networkMismatchWarning(walletNetwork, network))
-          setWalletUnavailable(false)
-        }
       try {
         const warning = await readWarning()
-        if (active) setNetworkWarning(warning)
+        if (active) {
+          setNetworkWarning(warning)
+          setWalletUnavailable(false)
+        }
       } catch {
         if (active) {
           setNetworkWarning(null)
@@ -113,5 +93,10 @@ export function useNetworkMismatchWarning(
     setWalletUnavailable(false)
   }, [])
 
-  return { networkWarning, walletUnavailable, checkNetworkMismatch, clearNetworkWarning }
+  return {
+    networkWarning,
+    walletUnavailable,
+    checkNetworkMismatch,
+    clearNetworkWarning,
+  }
 }

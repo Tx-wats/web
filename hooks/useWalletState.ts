@@ -5,11 +5,9 @@ import { WatchWalletChanges } from '@stellar/freighter-api'
 import { readFreighterConnection } from '@/lib/freighter'
 import {
   broadcastWalletChange,
-  subscribeWallet,
-  type WalletChangePayload,
-} from '@/lib/walletEvents'
   broadcastWalletChangeIfChanged,
   subscribeWallet,
+  type WalletChangePayload,
 } from '@/lib/walletEvents'
 import { isUserDisconnected } from '@/lib/disconnectFlag'
 
@@ -83,7 +81,7 @@ export interface WalletState {
   publish: (
     publicKey: string | null,
     network?: string | null,
-    networkPassphrase?: string | null,
+    networkPassphrase?: string | null
   ) => void
 }
 
@@ -99,14 +97,16 @@ export interface WalletState {
 export function useWalletState(): WalletState {
   const [publicKey, setPublicKey] = useState<string | null>(null)
   const [network, setNetwork] = useState<string | null>(null)
-  const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(null)
+  const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(
+    null
+  )
   const [initialized, setInitialized] = useState(false)
 
   const publish = useCallback(
     (
       next: string | null,
       nextNetwork: string | null = null,
-      nextNetworkPassphrase: string | null = null,
+      nextNetworkPassphrase: string | null = null
     ) => {
       setPublicKey(next)
       setNetwork(nextNetwork)
@@ -117,7 +117,7 @@ export function useWalletState(): WalletState {
         networkPassphrase: nextNetworkPassphrase,
       })
     },
-    [],
+    []
   )
 
   // One shared watcher for the whole app; no per-instance polling.
@@ -134,7 +134,7 @@ export function useWalletState(): WalletState {
         publish(
           connection.publicKey,
           connection.network ?? null,
-          connection.networkPassphrase ?? null,
+          connection.networkPassphrase ?? null
         )
         connection = await readFreighterConnection()
       } catch {
@@ -186,7 +186,7 @@ export function useWalletState(): WalletState {
         setNetwork(payload.network)
         setNetworkPassphrase(payload.networkPassphrase)
       }),
-    [],
+    []
   )
 
   return { publicKey, network, networkPassphrase, initialized, publish }

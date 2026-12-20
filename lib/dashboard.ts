@@ -59,7 +59,6 @@ function groupKey(
   const value =
     groupBy === 'network'
       ? alert.network
-      : (alert as { ruleType?: string }).ruleType ?? (alert as AlertPayload).rule_triggered
       : ((alert as { ruleType?: string }).ruleType ??
         (alert as AlertPayload).rule_triggered)
   return value && value.trim().length > 0 ? value : 'unknown'

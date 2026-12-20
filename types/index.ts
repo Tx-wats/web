@@ -154,9 +154,7 @@ export function parseWebhookSecret(value: unknown): string | undefined {
  * Validates an untrusted previous webhook signing secret (e.g. from storage or
  * an import file). Returns the trimmed secret, or undefined when absent/invalid.
  */
-export function parseWebhookSecretPrevious(
-  value: unknown,
-): string | undefined {
+export function parseWebhookSecretPrevious(value: unknown): string | undefined {
   return parseWebhookSecret(value)
 }
 
@@ -165,7 +163,7 @@ export function parseWebhookSecretPrevious(
  * signing secret. Returns the timestamp, or undefined when absent/invalid.
  */
 export function parseWebhookSecretPreviousExpiresAt(
-  value: unknown,
+  value: unknown
 ): number | undefined {
   if (typeof value !== 'number' || !isFinite(value) || value <= 0) {
     return undefined
@@ -189,6 +187,7 @@ export interface WatchedContract {
   webhook_headers?: Record<string, string>
   /** Body shape for deliveries. Absent = `json`. Assumed core field, see docs/MOCK_API_STRATEGY.md. */
   webhook_format?: WebhookFormat
+  /**
    * Previous signing secret, kept during the rotation grace period so
    * deliveries are signed with both secrets (two `v1=` entries).
    */

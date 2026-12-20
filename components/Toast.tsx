@@ -91,7 +91,6 @@ export default function Toast({
   }, [isVisible])
 
   if (!isVisible) return null
-=======
 
   const bgColor =
     type === 'success'
@@ -122,7 +121,10 @@ export default function Toast({
   function handleFocus() {
     if (!previouslyFocusedRef.current) {
       const active = document.activeElement
-      if (active instanceof HTMLElement && !containerRef.current?.contains(active)) {
+      if (
+        active instanceof HTMLElement &&
+        !containerRef.current?.contains(active)
+      ) {
         previouslyFocusedRef.current = active
       }
     }
