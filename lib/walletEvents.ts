@@ -151,9 +151,9 @@ export function subscribeWallet(
   const handler = (event: Event) => {
     const detail = (event as CustomEvent<WalletChangeDetail>).detail
     listener({
-      publicKey: detail ? detail.publicKey ?? null : null,
-      network: detail ? detail.network ?? null : null,
-      networkPassphrase: detail ? detail.networkPassphrase ?? null : null,
+      publicKey: detail ? (detail.publicKey ?? null) : null,
+      network: detail ? (detail.network ?? null) : null,
+      networkPassphrase: detail ? (detail.networkPassphrase ?? null) : null,
     })
     lastKnownPublicKey = detail ? detail.publicKey : null
     listener(detail ? detail.publicKey : null)
@@ -165,9 +165,9 @@ export function subscribeWallet(
   const channelHandler = (event: MessageEvent<WalletChangeDetail>) => {
     const detail = event.data
     listener({
-      publicKey: detail ? detail.publicKey ?? null : null,
-      network: detail ? detail.network ?? null : null,
-      networkPassphrase: detail ? detail.networkPassphrase ?? null : null,
+      publicKey: detail ? (detail.publicKey ?? null) : null,
+      network: detail ? (detail.network ?? null) : null,
+      networkPassphrase: detail ? (detail.networkPassphrase ?? null) : null,
     })
     lastKnownPublicKey = detail ? (detail.publicKey ?? null) : null
     listener(detail ? (detail.publicKey ?? null) : null)
