@@ -178,7 +178,6 @@ function getStorageSize(): number {
     if (!key) continue
     const value = storage.getItem(key)
     if (value !== null) {
-      size += (value.length + key.length) * 2
       size += entrySize(key, value)
     }
   }
@@ -187,7 +186,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {
