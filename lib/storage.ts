@@ -16,7 +16,7 @@ import {
   TXWATCH_KEYS,
 } from './storageKeys'
 
-const CURRENT_STORAGE_VERSION = 2
+const CURRENT_STORAGE_VERSION = 3
 const STORAGE_EVENT = 'txwatch:storage'
 
 function getStorage(): Storage | undefined {
@@ -113,7 +113,6 @@ function computePruneResult(
   }
   return { prunedCount, oldestPrunedTimestamp }
 }
-=======
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()
