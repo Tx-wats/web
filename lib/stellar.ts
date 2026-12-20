@@ -8,6 +8,22 @@ export {
   sorobanRpcUrl,
 } from './networkUrls.mjs'
 
+/**
+ * Default mainnet Soroban RPC endpoint used when no override is configured.
+ * Override via NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET (see .env.example).
+ */
+export const DEFAULT_MAINNET_SOROBAN_RPC_URL =
+  'https://mainnet.stellar.validationcloud.io/v1/soroban/rpc'
+
+/**
+ * Resolves the mainnet Soroban RPC URL from the environment, falling back to
+ * the documented default when unset (#502).
+ */
+export function mainnetSorobanRpcUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET?.trim()
+  return configured || DEFAULT_MAINNET_SOROBAN_RPC_URL
+}
+
 export const STELLAR_EXPERT_BASE = 'https://stellar.expert/explorer'
 
 export function resolveExplorerNetwork(network?: string): string {
@@ -238,35 +254,4 @@ export function validateWebhookUrl(
   url: string,
   network: Network
 ): WebhookUrlValidationResult {
-  const result = (
-    code: WebhookUrlErrorCode | null
-  ): WebhookUrlValidationResult => ({
-    valid: code === null || code === 'http_warning',
-    code,
-    warning: code === 'http_warning',
-    message: webhookUrlMessage(code),
-  })
-
-  if (!isValidUrl(url)) return result('invalid_url')
-
-  try {
-    const u = new URL(url)
-
-    // Reject URLs with embedded credentials
-    if (u.username || u.password) return result('credentials_in_url')
-
-    // Reject loopback, private, link-local and other reserved ranges (#260)
-    const hostClass = classifyHost(u.hostname)
-    if (hostClass === 'loopback') return result('loopback_not_allowed')
-    if (hostClass === 'linkLocal') return result('link_local_not_allowed')
-    if (hostClass === 'private') return result('private_ip_not_allowed')
-
-    // Warn on plain http (block for mainnet)
-    if (u.protocol === 'http:')
-      return result(network === 'mainnet' ? 'http_on_mainnet' : 'http_warning')
-
-    return result(null)
-  } catch {
-    return result('invalid_url')
-  }
-}
+  const re
