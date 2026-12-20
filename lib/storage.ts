@@ -699,8 +699,44 @@ export function addAlert(
   return normalizedAlert
 }
 
-function capAlertsPerContract(alerts: AlertPayload[]): AlertPayload[] {
-  const cap = getAlertCap()
+// Batched version of `addAlert` (#364): writes a whole page of new alerts in
+// a single read-modify-write instead of one localStorage round trip per
+// alert, which is what made syncing a page of N alerts cost N full writes.
+export function addAlerts(
+  alerts: (AlertPayload | (AlertPayload & { contractId?: string; id?: string }))[]
+): AlertPayload[] {
+  if (alerts.length === 0) return []
+  if (alerts.length === 1) return [addAlert(alerts[0])]
+
+  const normalized = alerts.map((alert) => ({
+    ...alert,
+    contract_id:
+      alert.contract_id ?? (alert as { contractId?: string }).contractId,
+  })) as AlertPayload[]
+  const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
+
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const merged = capAlertsPerContract([...existing, ...normalized], cap)
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      continue
+    }
+    save(ALERTS_KEY, merged)
+    return normalized
+  }
+  return normalized
+}
+
+function capAlertsPerContract(
+  alerts: AlertPayload[],
+  capOverride?: number
+): AlertPayload[] {
+  const cap = capOverride ?? getAlertCap()
   const groups = new Map<string, AlertPayload[]>()
   for (const alert of alerts) {
     const key = `${alert.contract_id}::${alert.network ?? ''}`
