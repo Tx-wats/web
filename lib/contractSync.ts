@@ -119,64 +119,7 @@ function clearIdempotencyKey(contractId: string) {
     // best-effort
   }
 }
->>>> REPLACE
 
-<<<<<<< SEARCH
-const inFlight = new Set<string>()
-
-/**
- * Push one contract to the API. On failure the operation is queued with
- * backoff; on success any queued operation for the same contract version is
- * cleared.
- */
-async function pushContract(
-  op: PendingSync['op'],
-  contract: WatchedContract,
-  priorAttempts: number
-): Promise<SyncResult> {
-  // What is queued now is superseded by this push; anything queued while it
-  // is in flight is newer and must be kept.
-  const queuedBefore = JSON.stringify(getSyncQueue()[contract.id]?.contract)
-  inFlight.add(contract.id)
-  try {
-    await (op === 'create'
-      ? createContract(contract)
-      : updateContract(contract))
-    updateQueue((queue) => {
-      if (
-        queue[contract.id] &&
-        JSON.stringify(queue[contract.id].contract) === queuedBefore
-      ) {
-        delete queue[contract.id]
-      }
-    })
-    setStatus(contract.id, { state: 'synced', at: Date.now() })
-    return { ok: true }
-  } catch (e) {
-    const attempts = priorAttempts + 1
-    updateQueue((queue) => {
-      queue[contract.id] = {
-        op,
-        contract,
-        attempts,
-        nextAttemptAt: Date.now() + syncRetryDelay(attempts),
-      }
-    })
-    const error = errMsg(e)
-    setStatus(contract.id, {
-      state: 'error',
-      error:
-        attempts >= SYNC_MAX_ATTEMPTS
-          ? `${error} (gave up after ${attempts} attempts)`
-          : error,
-      at: Date.now(),
-    })
-    return { ok: false, error }
-  } finally {
-    inFlight.delete(contract.id)
-  }
-}
-=======
 /** In-flight push promises per contract id, awaited before deletes (#653). */
 const inFlight = new Map<string, Promise<SyncResult>>()
 
@@ -466,61 +409,6 @@ export interface SyncResult {
   error?: string
 }
 
-const inFlight = new Set<string>()
-
-/**
- * Push one contract to the API. On failure the operation is queued with
- * backoff; on success any queued operation for the same contract version is
- * cleared.
- */
-async function pushContract(
-  op: PendingSync['op'],
-  contract: WatchedContract,
-  priorAttempts: number
-): Promise<SyncResult> {
-  // What is queued now is superseded by this push; anything queued while it
-  // is in flight is newer and must be kept.
-  const queuedBefore = JSON.stringify(getSyncQueue()[contract.id]?.contract)
-  inFlight.add(contract.id)
-  try {
-    await (op === 'create'
-      ? createContract(contract)
-      : updateContract(contract))
-    updateQueue((queue) => {
-      if (
-        queue[contract.id] &&
-        JSON.stringify(queue[contract.id].contract) === queuedBefore
-      ) {
-        delete queue[contract.id]
-      }
-    })
-    setStatus(contract.id, { state: 'synced', at: Date.now() })
-    return { ok: true }
-  } catch (e) {
-    const attempts = priorAttempts + 1
-    updateQueue((queue) => {
-      queue[contract.id] = {
-        op,
-        contract,
-        attempts,
-        nextAttemptAt: Date.now() + syncRetryDelay(attempts),
-      }
-    })
-    const error = errMsg(e)
-    setStatus(contract.id, {
-      state: 'error',
-      error:
-        attempts >= SYNC_MAX_ATTEMPTS
-          ? `${error} (gave up after ${attempts} attempts)`
-          : error,
-      at: Date.now(),
-    })
-    return { ok: false, error }
-  } finally {
-    inFlight.delete(contract.id)
-  }
-}
-
 /** Save locally (cache) and push to the API when configured. Never throws. */
 export async function syncSaveContract(
   contract: WatchedContract,
@@ -758,29 +646,6 @@ export async function refreshContracts(): Promise<{
     const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
     replaceContracts([...fetched, ...localOnly])
     fetched.forEach((c) => {
-    const remote = await listContracts()
-    const queue = getSyncQueue()
-    const local = getContracts()
-    const localById = new Map(local.map((c) => [c.id, c]))
-    const remoteIds = new Set(remote.map((c) => c.id))
-    const localOnly = local.filter((c) => !remoteIds.has(c.id))
-    // Keep the local version of any contract with a queued change so an
-    // unsent offline edit is not replaced by the server copy (#650).
-    const merged = remote.map((c) => {
-      const pending = queue[c.id]
-      if (!pending) return c
-      return localById.get(c.id) ?? pending.contract
-    })
-    replaceContracts([...merged, ...localOnly])
-    remote.forEach((c) => {
-      if (queue[c.id]) {
-        setStatus(c.id, {
-          state: 'error',
-          error: 'Pending sync',
-          at: Date.now(),
-        })
-        return
-      }
       setStatus(c.id, { state: 'synced', at: Date.now() })
     })
     localOnly.forEach((c) => {

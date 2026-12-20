@@ -5,8 +5,12 @@ import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
-import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
+import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
+import {
+  getWebhookSecretPreviousExpiry,
+  finishWebhookSecretRotation,
+} from '@/lib/webhookSecrets'
 
 export default function SettingsPage() {
   const [apiKey, setApiKeyState] = useState('')
@@ -14,10 +18,15 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [previousSecretExpiry, setPreviousSecretExpiry] = useState<number | null>(null)
 
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+  }, [])
+
+  useEffect(() => {
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
   useEffect(() => {
@@ -62,17 +71,7 @@ export default function SettingsPage() {
     } finally {
       setTesting(false)
     }
-import {
-  getWebhookSecretPreviousExpiry,
-  finishWebhookSecretRotation,
-} from '@/lib/webhookSecrets'
-
-export default function SettingsPage() {
-  const [previousSecretExpiry, setPreviousSecretExpiry] = useState<number | null>(null)
-
-  useEffect(() => {
-    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
-  }, [])
+  }
 
   const handleFinishRotation = () => {
     finishWebhookSecretRotation()

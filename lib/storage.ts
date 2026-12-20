@@ -113,7 +113,6 @@ function computePruneResult(
   }
   return { prunedCount, oldestPrunedTimestamp }
 }
-=======
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()

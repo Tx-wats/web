@@ -91,7 +91,6 @@ export default function Toast({
   }, [isVisible])
 
   if (!isVisible) return null
-=======
 
   const bgColor =
     type === 'success'
