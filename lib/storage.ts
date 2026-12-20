@@ -19,9 +19,19 @@ import {
 const CURRENT_STORAGE_VERSION = 3
 const STORAGE_EVENT = 'txwatch:storage'
 
+// Accessing `localStorage` itself (not just getItem/setItem) throws a
+// SecurityError in browsers where storage access is blocked - e.g. Safari
+// with "Block all cookies", some locked-down privacy modes, or storage
+// accessed from a sandboxed iframe. Without this try/catch, every call site
+// using `getStorage()` would crash the app instead of degrading to
+// in-memory-only behavior.
 function getStorage(): Storage | undefined {
-  if (typeof window !== 'undefined') return window.localStorage
-  return (globalThis as unknown as { localStorage?: Storage }).localStorage
+  try {
+    if (typeof window !== 'undefined') return window.localStorage
+    return (globalThis as unknown as { localStorage?: Storage }).localStorage
+  } catch {
+    return undefined
+  }
 }
 
 // Pages (e.g. ContractsClient) read storage from their own `useEffect` on
@@ -653,15 +663,19 @@ export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
   const targets = keys.filter((key) => TXWATCH_KEYS.includes(key))
   invalidateStorageSize()
   const stores: Storage[] = []
-  if (typeof window !== 'undefined') {
-    stores.push(window.localStorage, window.sessionStorage)
-  } else {
-    const g = globalThis as unknown as {
-      localStorage?: Storage
-      sessionStorage?: Storage
+  try {
+    if (typeof window !== 'undefined') {
+      stores.push(window.localStorage, window.sessionStorage)
+    } else {
+      const g = globalThis as unknown as {
+        localStorage?: Storage
+        sessionStorage?: Storage
+      }
+      if (g.localStorage) stores.push(g.localStorage)
+      if (g.sessionStorage) stores.push(g.sessionStorage)
     }
-    if (g.localStorage) stores.push(g.localStorage)
-    if (g.sessionStorage) stores.push(g.sessionStorage)
+  } catch {
+    // Storage access blocked (e.g. SecurityError) - nothing to clear.
   }
   for (const storage of stores) {
     for (const key of targets) {
