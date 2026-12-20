@@ -109,6 +109,8 @@ const SIGNATURE_HEADER_FORMAT = /^t=(\d{1,12}),v1=[0-9a-f]{64}$/
 export function parseSignatureTimestamp(header: string): number | null {
   const match = SIGNATURE_HEADER_FORMAT.exec(header)
   return match ? Number(match[1]) : null
+}
+
 /** A parsed X-TxWatch-Signature header; `signatures` holds every v1 MAC. */
 export interface ParsedSignatureHeader {
   timestamp: number
