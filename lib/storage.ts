@@ -520,16 +520,11 @@ export function deleteContract(id: string) {
     getContracts().filter((c) => c.id !== id)
   )
   if (contract) {
-    deleteAlerts(contract.contract_id)
+    // Scope the delete to this contract's network — `contract_id` (the
+    // on-chain address) can be watched on multiple networks, and a plain
+    // `deleteAlerts` wiped alert history for all of them (#363).
+    deleteAlertsByNetwork(contract.contract_id, contract.network)
   }
-}
-
-function deleteAlerts(contractId: string) {
-  const alerts = load<AlertPayload>(ALERTS_KEY)
-  save(
-    ALERTS_KEY,
-    alerts.filter((a) => a.contract_id !== contractId)
-  )
 }
 
 export function deleteAlertsByNetwork(contractId: string, network: string) {
