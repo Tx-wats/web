@@ -326,6 +326,21 @@ describe('contractSync', () => {
     expect((fetch as any).mock.calls.at(-1)[1].method).toBe('POST')
   })
 
+  it('#374: a contract confirmed synced before is removed locally once missing from the server', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => [c('deleted-elsewhere')] })
+    const first = await refreshContracts()
+    expect(first.contracts.map((x) => x.id)).toContain('deleted-elsewhere')
+    expect(getSyncStatuses()['deleted-elsewhere']?.state).toBe('synced')
+
+    // The server no longer has it on the next refresh.
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => [] })
+    const second = await refreshContracts()
+
+    expect(second.contracts.map((x) => x.id)).not.toContain('deleted-elsewhere')
+    expect(second.removedRemotely?.map((x) => x.id)).toContain('deleted-elsewhere')
+  })
+
   it('refresh resumes from the saved cursor after an interrupted load', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
     const page1 = { items: [c('p1')], next_cursor: 'cur-1' }

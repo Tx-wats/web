@@ -140,6 +140,13 @@ export default function ContractsClient() {
       } else {
         setRefreshError(null)
       }
+      if (res.removedRemotely?.length) {
+        const names = res.removedRemotely.map((c) => c.label || c.id).join(', ')
+        showToast(
+          `Removed ${res.removedRemotely.length} contract(s) deleted elsewhere: ${names}`,
+          'success'
+        )
+      }
     } catch (e) {
       setRefreshError(e instanceof Error ? e.message : 'Network error')
     } finally {
