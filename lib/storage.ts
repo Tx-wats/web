@@ -657,25 +657,44 @@ export function addAlert(
   }
   const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
   const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
 
-  const existing = load<AlertPayload>(ALERTS_KEY)
-  const sameContract = existing.filter(
-    (a) => `${a.contract_id}::${a.network ?? ''}` === key
-  )
-
-  // Only trim the overflowing contract group instead of rebuilding counts
-  // over every alert on each call.
-  if (sameContract.length >= cap) {
-    const others = existing.filter(
-      (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+  // #366: this used to read `existing` once and write it back later, so a
+  // concurrent write from another tab landing in that window was silently
+  // overwritten. Re-check the raw value right before writing and retry with
+  // a fresh read if another tab changed it meanwhile.
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const sameContract = existing.filter(
+      (a) => `${a.contract_id}::${a.network ?? ''}` === key
     )
-    const newest = sameContract
-      .slice()
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, cap - 1)
-    save(ALERTS_KEY, [...others, ...newest, normalizedAlert])
-  } else {
-    save(ALERTS_KEY, [...existing, normalizedAlert])
+
+    // Only trim the overflowing contract group instead of rebuilding counts
+    // over every alert on each call.
+    let next: AlertPayload[]
+    if (sameContract.length >= cap) {
+      const others = existing.filter(
+        (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+      )
+      const newest = sameContract
+        .slice()
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, cap - 1)
+      next = [...others, ...newest, normalizedAlert]
+    } else {
+      next = [...existing, normalizedAlert]
+    }
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      // Another tab wrote in between our read and our write — retry against
+      // the newer data instead of clobbering it.
+      continue
+    }
+    save(ALERTS_KEY, next)
+    return normalizedAlert
   }
   return normalizedAlert
 }
