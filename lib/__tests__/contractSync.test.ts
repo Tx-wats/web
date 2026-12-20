@@ -45,6 +45,18 @@ describe('contractSync', () => {
     expect(getSyncStatuses().a.state).toBe('synced')
   })
 
+  it('#372: requests persistent storage after the first contract is saved', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', '')
+    const persist = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('navigator', { storage: { persist } })
+    await syncSaveContract(c('a'), true)
+    expect(persist).toHaveBeenCalledTimes(1)
+
+    // Only requested once per session, not on every save.
+    await syncSaveContract(c('b'), true)
+    expect(persist).toHaveBeenCalledTimes(1)
+  })
+
   it('records per-contract errors but keeps the local copy', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
     ;(fetch as any).mockResolvedValue({ ok: false, status: 500, text: async () => 'boom' })
