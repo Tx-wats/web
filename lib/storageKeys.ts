@@ -48,6 +48,12 @@ export const LAST_CREATED_CONTRACT_KEY = 'txwatch_last_created_contract'
 /** Session key: contract flagged as a duplicate. */
 export const DUPLICATE_CONTRACT_KEY = 'txwatch_duplicate_contract'
 
+/** Session key: in-progress draft on the "new contract" form. */
+export const NEW_CONTRACT_DRAFT_KEY = 'txwatch_new_contract_draft'
+
+/** Maximum number of alerts retained per contract (override of the built-in default). */
+export const ALERT_CAP_KEY = 'txwatch_alert_cap'
+
 /**
  * Previous webhook signing secret, kept during the rotation grace period so
  * deliveries can be signed with both the old and new secrets.
@@ -60,6 +66,15 @@ export const WEBHOOK_SECRET_PREVIOUS_KEY = 'txwatch_webhook_secret_previous'
  */
 export const WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY =
   'txwatch_webhook_secret_previous_expires_at'
+
+/** Session key: the API key entered in Settings (never persisted to localStorage). */
+export const API_KEY_SESSION_KEY = 'txwatch_api_key'
+
+/** Whether the user explicitly disconnected their Freighter wallet. */
+export const USER_DISCONNECTED_KEY = 'txwatch_user_disconnected'
+
+/** UI theme preference (dark/light). */
+export const THEME_STORAGE_KEY = 'txwatch_theme'
 
 /**
  * Frozen list of every storage key managed by the application.
@@ -74,14 +89,28 @@ export const TXWATCH_KEYS = Object.freeze([
   SYNC_STATUS_KEY,
   SYNC_QUEUE_KEY,
   ALERT_RETENTION_DAYS_KEY,
+  ALERT_CAP_KEY,
   NOTIFICATIONS_KEY,
   FREIGHTER_PUBLIC_KEY,
   STORAGE_VERSION_KEY,
   LAST_CREATED_CONTRACT_KEY,
   DUPLICATE_CONTRACT_KEY,
+  NEW_CONTRACT_DRAFT_KEY,
+  API_KEY_SESSION_KEY,
+  USER_DISCONNECTED_KEY,
+  THEME_STORAGE_KEY,
   WEBHOOK_SECRET_PREVIOUS_KEY,
   WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY,
 ] as const)
+
+/**
+ * Validates that a storage key string literal is registered in
+ * {@link TXWATCH_KEYS}. Intended for use in tests to catch new `txwatch_`
+ * keys that bypass the registry (see #369).
+ */
+export function isRegisteredTxWatchKey(key: string): boolean {
+  return (TXWATCH_KEYS as readonly string[]).includes(key)
+}
 
 /**
  * Mapping of legacy storage keys to their current equivalents.

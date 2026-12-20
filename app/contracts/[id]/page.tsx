@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule, WebhookFormat, isRuleEnabled } from '@/types'
 import { WEBHOOK_FORMAT_LABELS, suggestWebhookFormat } from '@/lib/webhookFormat'
+import { DUPLICATE_CONTRACT_KEY } from '@/lib/storageKeys'
 import WebhookFormatField from '@/components/WebhookFormatField'
 import {
   syncSaveContract,
@@ -265,7 +266,7 @@ export default function ContractDetailPage({
     if (!contract) return
     try {
       sessionStorage.setItem(
-        'txwatch_duplicate_contract',
+        DUPLICATE_CONTRACT_KEY,
         JSON.stringify({
           label: `${contract.label} (copy)`,
           webhook_url: contract.webhook_url,

@@ -1,4 +1,5 @@
 import { WatchedContract } from '@/types'
+import { PREFS_KEY } from '@/lib/storageKeys'
 
 export type SortOption = 'newest' | 'oldest' | 'label-asc' | 'label-desc'
 export type ContractViewMode = 'flat' | 'grouped'
@@ -9,7 +10,8 @@ export interface ContractPrefs {
   sortBy: SortOption
 }
 
-export const CONTRACT_PREFS_KEY = 'txwatch_prefs'
+/** @deprecated use PREFS_KEY from '@/lib/storageKeys' directly. */
+export const CONTRACT_PREFS_KEY = PREFS_KEY
 
 export const DEFAULT_CONTRACT_PREFS: ContractPrefs = {
   v: 1,

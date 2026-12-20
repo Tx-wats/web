@@ -6,13 +6,6 @@ import { AlertPayload, AlertRule, Network, WatchedContract, WebhookFormat, parse
 import { suggestWebhookFormat } from '@/lib/webhookFormat'
 import WebhookFormatField from '@/components/WebhookFormatField'
 import {
-  AlertPayload,
-  AlertRule,
-  Network,
-  WatchedContract,
-  parseAlertRule,
-} from '@/types'
-import {
   isValidContractId,
   normalizeContractId,
   nonContractAddressHint,
@@ -21,6 +14,7 @@ import {
 } from '@/lib/stellar'
 import { syncSaveContract } from '@/lib/contractSync'
 import { getContracts } from '@/lib/storage'
+import { NEW_CONTRACT_DRAFT_KEY, DUPLICATE_CONTRACT_KEY, LAST_CREATED_CONTRACT_KEY } from '@/lib/storageKeys'
 import {
   buildTestWebhookPayload,
   describeRule,
@@ -32,7 +26,6 @@ import {
 } from '@/lib/api'
 import WebhookTestButton from '@/components/WebhookTestButton'
 import WebhookHeadersField from '@/components/WebhookHeadersField'
-import WebhookTestButton from '@/components/WebhookTestButton'
 import { generateWebhookSecret } from '@/lib/webhookSignature'
 import { generateId } from '@/lib/id'
 import { MAX_LABEL_LENGTH } from '@/lib/importSchema'
@@ -102,7 +95,6 @@ export default function NewContractPage() {
 
   // Draft Restoration State
   const [draftExists, setDraftExists] = useState(false)
-  const DRAFT_KEY = 'txwatch_new_contract_draft'
   const DRAFT_NETWORKS: string[] = ['mainnet', 'testnet', 'futurenet']
 
   // Warns on mount, on network change, and after connecting, not only when the
@@ -143,7 +135,7 @@ export default function NewContractPage() {
   )
 
   useEffect(() => {
-    if (sessionStorage.getItem(DRAFT_KEY) && !isDirty) {
+    if (sessionStorage.getItem(NEW_CONTRACT_DRAFT_KEY) && !isDirty) {
       setDraftExists(true)
     }
   }, [isDirty])
@@ -152,7 +144,7 @@ export default function NewContractPage() {
     if (isDirty && !saving) {
       const timer = setTimeout(() => {
         sessionStorage.setItem(
-          DRAFT_KEY,
+          NEW_CONTRACT_DRAFT_KEY,
           JSON.stringify({
             label,
             contract_id: contractId,
@@ -168,7 +160,7 @@ export default function NewContractPage() {
 
   function restoreDraft() {
     try {
-      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)
+      const draft = JSON.parse(sessionStorage.getItem(NEW_CONTRACT_DRAFT_KEY)!)
       if (typeof draft !== 'object' || draft === null)
         throw new Error('invalid draft')
       const draftNetwork = draft.network ?? 'testnet'
@@ -188,7 +180,7 @@ export default function NewContractPage() {
       )
       setRules(parsedRules as AlertRule[])
     } catch {
-      sessionStorage.removeItem(DRAFT_KEY)
+      sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
       setPrefillNotice(
         'The saved draft was out of date or invalid and has been discarded.'
       )
@@ -197,7 +189,7 @@ export default function NewContractPage() {
   }
 
   function discardDraft() {
-    sessionStorage.removeItem(DRAFT_KEY)
+    sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
     setDraftExists(false)
     setLabel('')
     setContractId('')
@@ -273,8 +265,8 @@ export default function NewContractPage() {
   useEffect(() => {
     let raw: string | null = null
     try {
-      raw = sessionStorage.getItem('txwatch_duplicate_contract')
-      if (raw) sessionStorage.removeItem('txwatch_duplicate_contract')
+      raw = sessionStorage.getItem(DUPLICATE_CONTRACT_KEY)
+      if (raw) sessionStorage.removeItem(DUPLICATE_CONTRACT_KEY)
     } catch {
       return
     }
@@ -464,12 +456,12 @@ export default function NewContractPage() {
       return
     }
 
-    sessionStorage.removeItem(DRAFT_KEY)
+    sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
 
     // Consumed by ContractsClient to highlight the newly created contract in
     // the list. Keep this key in sync with that reader.
     try {
-      sessionStorage.setItem('txwatch_last_created_contract', contract.id)
+      sessionStorage.setItem(LAST_CREATED_CONTRACT_KEY, contract.id)
     } catch {
       // ignore
     }

@@ -14,11 +14,13 @@ export type AuthTokenProvider = () =>
 /** Fired on window when the core rejects a request with 401. */
 export const AUTH_REQUIRED_EVENT = 'txwatch:auth-required'
 
+import { API_KEY_SESSION_KEY } from '@/lib/storageKeys'
+
 /**
  * Session-scoped so the key is not written to persistent storage or included
  * in backups/exports.
  */
-export const API_KEY_SESSION_KEY = 'txwatch_api_key'
+export { API_KEY_SESSION_KEY }
 
 export function getApiKey(): string | null {
   try {
