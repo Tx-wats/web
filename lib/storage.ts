@@ -450,7 +450,30 @@ export function addAlert(
       alert.contract_id ?? (alert as { contractId?: string }).contractId,
   }
   const all = [...load<AlertPayload>(ALERTS_KEY), normalizedAlert]
-  save(ALERTS_KEY, capAlertsPerContract(all))
+
+  // Only the contract of the newly added alert can newly exceed the cap;
+  // every other contract was already capped on a previous call.  Trim only
+  // that contract's oldest overflow instead of rebuilding counts for all
+  // contracts on every addAlert call (was O(n log n) full regroup+sort).
+  const cap = getAlertCap()
+  const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
+  let contractCount = 0
+  for (const a of all) {
+    if (`${a.contract_id}::${a.network ?? ''}` === key) contractCount++
+  }
+
+  let capped = all
+  if (contractCount > cap) {
+    const overflow = contractCount - cap
+    const contractIdx = all
+      .map((a, i) => ({ a, i }))
+      .filter(({ a }) => `${a.contract_id}::${a.network ?? ''}` === key)
+      .sort(({ a: x }, { a: y }) => x.timestamp - y.timestamp) // oldest first
+    const drop = new Set(contractIdx.slice(0, overflow).map(({ i }) => i))
+    capped = all.filter((_, i) => !drop.has(i))
+  }
+
+  save(ALERTS_KEY, capped)
   return normalizedAlert
 }
 
