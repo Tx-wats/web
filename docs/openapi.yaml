@@ -1,0 +1,767 @@
+openapi: 3.0.3
+info:
+  title: tx-watch-core REST API
+  version: 0.1.0
+  description: |
+    The REST contract the web dashboard relies on when `NEXT_PUBLIC_API_URL` is
+    configured (API mode). This document is the single source of truth for the
+    routes, request/response shapes and error envelopes implemented by
+    `tx-watch-core` and consumed by `lib/contractsApi.ts`, `lib/alertSource.ts`
+    and `lib/api.ts`.
+
+    Until now these shapes were only described in "ASSUMED" comments scattered
+    across the client and in `docs/API_AUTH.md`. Keep this file and the
+    generated types in `lib/api-types.ts` in sync (`npm run gen:api-types`);
+    `__tests__/openapi.fixtures.test.ts` validates the fixtures in
+    `docs/fixtures/` against the schemas below so the client's expectations
+    cannot silently drift from the contract.
+
+    Authentication is required on every route; see `docs/API_AUTH.md`.
+servers:
+  - url: '{baseUrl}'
+    description: tx-watch-core base URL (`NEXT_PUBLIC_API_URL`)
+    variables:
+      baseUrl:
+        default: https://api.example.com
+        description: Origin and optional path prefix of the core API.
+
+tags:
+  - name: contracts
+    description: Watched contracts and their alert rules.
+  - name: alerts
+    description: Alerts emitted for watched contracts.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /contracts:
+    get:
+      tags: [contracts]
+      summary: List the caller's watched contracts
+      operationId: listContracts
+      description: |
+        Returns the caller's watched contracts. The response is paginated:
+        pass `limit` to bound the page size and follow `next_cursor` (or the
+        `X-Next-Cursor` header) until it is absent to load every contract.
+        Cores that do not implement pagination may return a bare array; the
+        client treats that as a single, complete page.
+      parameters:
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: |
+            The caller's watched contracts. Either a bare array (legacy cores,
+            single complete page) or a page envelope carrying `next_cursor`.
+          headers:
+            X-Next-Cursor:
+              description: Opaque cursor for the next page; absent on the last page.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/WatchedContract'
+                  - $ref: '#/components/schemas/ContractPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [contracts]
+      summary: Create a watched contract
+      operationId: createContract
+      description: |
+        Creates a watched contract. Creation is safe to retry: the client sends
+        an `Idempotency-Key` header that stays the same across every retry of
+        the same create request (including retries after a timeout where the
+        core may already have stored the contract).
+
+        A core that enforces idempotency answers a repeated `POST` with the
+        same key and the same `WatchedContract.id` with `409` and the stored
+        contract in the body. The client treats that `409` as success and
+        stores the server's copy, so a timed-out create is never marked as
+        failed and never duplicated. A core that is lenient and creates the
+        record twice is tolerated by the client, which keeps the server's copy.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WatchedContract'
+      responses:
+        '201':
+          description: The created contract, as stored by the core.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchedContract'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |
+            A contract with the same `id` already exists (typically a retry of
+            a create request that timed out after the core stored it). The
+            body carries the server's stored copy; the client treats this as
+            success and stores it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchedContract'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /contracts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ContractId'
+    put:
+      tags: [contracts]
+      summary: Replace a watched contract
+      operationId: updateContract
+      description: |
+        Replaces a watched contract. Updates are conditional so two devices
+        editing the same contract cannot silently overwrite each other.
+
+        The client sends the version it based its edit on, either as
+        `If-Match: "<etag>"` (the `ETag` returned by the last read/write) or,
+        when the core does not issue ETags, by including the `updated_at` it
+        last saw in the request body. A core that detects a stale version
+        answers `412` (ETag mismatch) or `409` (stale `updated_at`) with the
+        server's current contract in the body. The client then lets the user
+        keep their version (re-send with the fresh version), take the server's
+        version, or compare both.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WatchedContract'
+      responses:
+        '200':
+          description: The updated contract, as stored by the core.
+          headers:
+            ETag:
+              description: Opaque version tag for the stored contract.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchedContract'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      tags: [contracts]
+      summary: Delete a watched contract
+      operationId: removeContract
+      responses:
+        '204':
+          description: The contract was deleted. No response body.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /alerts:
+    get:
+      tags: [alerts]
+      summary: List alerts for a watched contract
+      operationId: fetchAlerts
+      description: |
+        Returns the alerts recorded for one contract on one network. The core
+        responds with either a bare array or an envelope object; both are
+        accepted by the client. `since` is epoch milliseconds and, when given,
+        restricts the response to alerts at or after that instant.
+
+        **Late-arriving alerts.** The core may record a transaction after it
+        has caught up with the ledger, so an alert's `timestamp` can be older
+        than the newest alert already delivered. To guarantee such alerts are
+        not missed, the poller asks for a short overlap (five minutes) before
+        the newest cached timestamp and relies on the client's duplicate check
+        to discard alerts it has already stored. Cores may additionally expose
+        a storage cursor (`cursor`), which is based on when the core stored
+        the alert rather than on the transaction timestamp and therefore
+        never skips late-arriving records.
+
+        **Pagination.** Responses are paginated: pass `limit` to bound the
+        page size and follow `next_cursor` (or the `X-Next-Cursor` header)
+        until it is absent. The client fetches pages until its local limit or
+        the last known alert is reached and persists each page so progress
+        survives an interrupted load.
+      parameters:
+        - $ref: '#/components/parameters/ContractIdQuery'
+        - $ref: '#/components/parameters/NetworkQuery'
+        - $ref: '#/components/parameters/SinceQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: |
+            The alerts for the contract, oldest first. Either a bare array
+            (legacy cores, single complete page) or an envelope carrying
+            `next_cursor`.
+          headers:
+            X-Next-Cursor:
+              description: Opaque cursor for the next page; absent on the last page.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/AlertPayload'
+                  - $ref: '#/components/schemas/AlertEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Describe the credential in use
+      operationId: getCurrentUser
+      description: |
+        Used by `testApiConnection` to verify that the configured credential is
+        accepted by the core. Returns the identity the credential belongs to.
+      responses:
+        '200':
+          description: The credential's identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMe'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        `Authorization: Bearer <api key>` by default. Any scheme the core
+        accepts may be substituted via `setAuthTokenProvider`; see
+        `docs/API_AUTH.md`.
+
+  parameters:
+    ContractId:
+      name: id
+      in: path
+      required: true
+      description: The client-side contract identifier (`WatchedContract.id`).
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Client-generated key (e.g. a UUID) that identifies one logical create
+        request. It must be identical across retries of that request so the
+        core can recognise a duplicate `POST` and answer `409` with the stored
+        contract instead of creating it twice.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        Version precondition for an update: the `ETag` of the contract the
+        edit was based on. Cores that do not issue ETags may instead compare
+        the `updated_at` in the request body. A mismatch yields `412` (or
+        `409` for an `updated_at` check) with the server's current contract.
+      schema:
+        type: string
+    ContractIdQuery:
+      name: contract_id
+      in: query
+      required: true
+      description: The contract's on-chain id (`WatchedContract.contract_id`).
+      schema:
+        type: string
+    NetworkQuery:
+      name: network
+      in: query
+      required: true
+      description: The Stellar network the contract lives on.
+      schema:
+        $ref: '#/components/schemas/Network'
+    SinceQuery:
+      name: since
+      in: query
+      required: false
+      description: |
+        Epoch milliseconds. Only alerts with `timestamp >= since` are returned.
+        The poller sends the newest cached timestamp minus a five-minute
+        overlap so alerts recorded late (e.g. after catching up with the
+        ledger) are still fetched; duplicates are discarded client-side.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: |
+        Maximum number of items to return in one page. Cores may cap the value;
+        the client follows `next_cursor` until it has enough items or reaches
+        the last known record.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 500
+        default: 100
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque pagination cursor returned as `next_cursor` by the previous
+        page. For `/alerts` the cursor is based on when the core stored the
+        alert, not on the transaction timestamp, so late-arriving alerts are
+        never skipped. Omit to start from the first page.
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: |
+        The request body or parameters were invalid. A permanent failure: the
+        client does not retry it and surfaces the server's message immediately.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    UnprocessableEntity:
+      description: |
+        The request was well-formed but semantically rejected (e.g. an invalid
+        alert rule). A permanent failure: the client does not retry it and
+        surfaces the server's message immediately.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    RequestTimeout:
+      description: |
+        The core timed out handling the request. Transient: the client retries
+        (honouring `Retry-After` when present).
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    ServerError:
+      description: |
+        The core failed unexpectedly. Transient: the client retries with
+        backoff (honouring `Retry-After` when present).
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    Conflict:
+      description: |
+        The request conflicts with the current state of the resource. On
+        `PUT /contracts/{id}` this means the `updated_at` the client based its
+        edit on is stale; on `POST /contracts` it means a contract with the
+        same `id` already exists. The body carries the server's current
+        contract so the client can keep its version, take the server's, or
+        compare both.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/WatchedContract'
+    PreconditionFailed:
+      description: |
+        The `If-Match` ETag did not match the stored contract's current ETag,
+        i.e. another device saved a newer version. The body carries the
+        server's current contract so the client can keep its version, take the
+        server's, or compare both.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/WatchedContract'
+    Unauthorized:
+      description: |
+        The credential is missing, invalid or expired. The client dispatches a
+        `txwatch:auth-required` event and surfaces an `ApiError` with
+        `status: 401`. May include a `WWW-Authenticate` header.
+
+        A `401` is not retried and does not consume retry attempts: the client
+        pauses syncing until a valid key is saved, then resumes.
+      headers:
+        WWW-Authenticate:
+          description: Present when the core wants to advertise the scheme.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    NotFound:
+      description: |
+        No such contract for this credential. The client must not reveal the
+        existence of records owned by another credential.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    RateLimited:
+      description: |
+        Too many requests. The `Retry-After` header (delta-seconds or
+        HTTP-date) tells the alert poller and the contract sync how long to
+        wait before retrying.
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+    Unavailable:
+      description: |
+        The core is overloaded or temporarily unavailable. Transient: the
+        client retries with backoff and `Retry-After` is honoured exactly like
+        `429`.
+      headers:
+        Retry-After:
+          description: Seconds or an HTTP-date after which the client may retry.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+        text/plain:
+          schema:
+            type: string
+
+  schemas:
+    Network:
+      type: string
+      description: Stellar network.
+      enum: [mainnet, testnet, futurenet]
+
+    AlertRuleType:
+      type: string
+      description: The rule variants tx-watch-core understands.
+      enum:
+        - LargeTransfer
+        - AdminFunctionCalled
+        - AnyTransaction
+        - FunctionCalled
+        - TransactionFailed
+
+    AlertRule:
+      type: object
+      description: |
+        A notification rule attached to a watched contract. The relevant fields
+        depend on `type`; the client validates with `parseAlertRule` in
+        `types/index.ts`.
+      required: [type]
+      properties:
+        type:
+          $ref: '#/components/schemas/AlertRuleType'
+        enabled:
+          type: boolean
+          description: Whether the rule is active. Absent = true.
+        threshold_xlm:
+          type: number
+          description: Transfer size (XLM) that triggers a `LargeTransfer` rule.
+        function_name:
+          type: string
+          description: Function that triggers a `FunctionCalled` rule.
+        function_names:
+          type: array
+          description: Functions that trigger an `AdminFunctionCalled` rule.
+          items:
+            type: string
+        asset:
+          type: string
+          description: |
+            Asset code (or `native`) a `LargeTransfer` rule applies to. Absent
+            means the network's native asset.
+        decimals:
+          type: integer
+          description: |
+            Decimal places used to interpret `threshold_xlm` for non-native
+            assets. Absent means 7 (Stellar's native precision).
+          minimum: 0
+          maximum: 18
+
+    WatchedContract:
+      type: object
+      description: A contract the dashboard watches, mirroring the client's `WatchedContract`.
+      required:
+        - id
+        - label
+        - contract_id
+        - network
+        - rules
+        - webhook_url
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          description: Client-side identifier (`<contract_id>:<network>` by default).
+        label:
+          type: string
+          description: Human-readable name shown in the dashboard.
+        contract_id:
+          type: string
+          description: The contract's on-chain id (C... strkey).
+        network:
+          $ref: '#/components/schemas/Network'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertRule'
+        webhook_url:
+          type: string
+          format: uri
+          description: HTTPS endpoint alerts are delivered to.
+        webhook_secret:
+          type: string
+          description: Optional HMAC-SHA256 secret used to sign webhook deliveries.
+        webhook_format:
+          type: string
+          description: Payload format used for webhook deliveries.
+          enum: [json, form, discord, slack]
+          default: json
+        webhook_headers:
+          type: object
+          description: Extra HTTP headers sent with every webhook delivery.
+          additionalProperties:
+            type: string
+        previous_webhook_secret:
+          type: string
+          description: |
+            The secret that was active before the most recent rotation. Kept so
+            in-flight deliveries signed with the old secret still verify.
+        previous_webhook_secret_expires_at:
+          type: integer
+          format: int64
+          description: |
+            Epoch milliseconds after which `previous_webhook_secret` is no
+            longer accepted. Absent means it does not expire.
+        enabled:
+          type: boolean
+          description: Whether the contract is actively watched. Absent = true.
+        created_at:
+          type: integer
+          format: int64
+          description: Creation time, epoch milliseconds.
+        updated_at:
+          type: integer
+          format: int64
+          description: |
+            Last update time, epoch milliseconds. Used as the optimistic
+            concurrency version when the core does not issue ETags: an update
+            whose `updated_at` is older than the stored value is rejected with
+            `409` and the server's current contract.
+
+    ContractPage:
+      type: object
+      description: Paginated envelope for `GET /contracts`.
+      required: [contracts]
+      properties:
+        contracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchedContract'
+        next_cursor:
+          type: string
+          description: Opaque cursor for the next page; absent on the last page.
+
+    AlertEnvelope:
+      type: object
+      description: Envelope form some cores return instead of a bare array.
+      required: [alerts]
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertPayload'
+        next_cursor:
+          type: string
+          description: Opaque cursor for the next page; absent on the last page.
+
+    AlertDeliveryStatus:
+      type: string
+      description: Delivery state of an alert's webhook notification.
+      enum: [pending, delivered, failed, retrying]
+
+    AuthMe:
+      type: object
+      description: Identity of the credential used for the current request.
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: Stable identifier of the credential or owning account.
+        email:
+          type: string
+          description: Contact email associated with the credential, if any.
+        name:
+          type: string
+          description: Display name associated with the credential, if any.
+        scopes:
+          type: array
+          description: Permission scopes granted to the credential.
+          items:
+            type: string
+
+    AlertPayload:
+      type: object
+      description: |
+        An alert delivered for a watched contract, mirroring the client's
+        `AlertPayload`. `timestamp` is epoch milliseconds and `horizon_link`
+        points at the network's Horizon instance.
+      required:
+        - label
+        - contract_id
+        - network
+        - rule_triggered
+        - transaction_hash
+        - timestamp
+        - horizon_link
+      properties:
+        label:
+          type: string
+        contract_id:
+          type: string
+        network:
+          type: string
+          description: The network the alert occurred on.
+        rule_triggered:
+          $ref: '#/components/schemas/AlertRuleType'
+        transaction_hash:
+          type: string
+          description: The triggering transaction hash (64 lowercase hex chars).
+        function_name:
+          type: string
+          description: Present for `FunctionCalled` / `AdminFunctionCalled` alerts.
+        amount:
+          type: number
+          description: Present for `LargeTransfer` alerts (XLM transferred).
+        timestamp:
+          type: integer
+          format: int64
+          description: When the alert occurred, epoch milliseconds.
+        horizon_link:
+          type: string
+          format: uri
+          description: Horizon URL for the transaction.
+        is_test:
+          type: boolean
+          description: True for simulated (test) deliveries.
+        delivery_status:
+          $ref: '#/components/schemas/AlertDeliveryStatus'
+        stored_at:
+          type: integer
+          format: int64
+          description: |
+            When the core stored the alert, epoch milliseconds. May be later
+            than `timestamp` for late-arriving transactions; pagination
+            cursors are based on this value.
+
+    ErrorBody:
+      type: object
+      description: |
+        Error envelope. Cores may return `{ "message": "..." }` or
+        `{ "error": "..." }`, or a plain-text body; `apiFetch` surfaces the
+        message and throws an `ApiError` carrying the HTTP status and any
+        `Retry-After` hint.
+      properties:
+        message:
+          type: string
+        error:
+          type: string

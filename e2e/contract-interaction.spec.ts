@@ -161,4 +161,36 @@ test.describe('Alert Rules Management', () => {
     await saveButton.click()
     await expect(page.getByText('Tx Failed')).toBeVisible()
   })
+
+  test('should scroll tall Edit Rules dialog on small screen', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 })
+    const manyRules = Array.from({ length: 20 }, (_, i) => ({
+      type: 'FunctionCalled',
+      function_name: `fn_${i + 1}`,
+    }))
+    await page.addInitScript(
+      (contract: typeof TEST_CONTRACT) => {
+        localStorage.setItem('txwatch_contracts', JSON.stringify([contract]))
+      },
+      { ...TEST_CONTRACT, rules: manyRules }
+    )
+    await openTestContract(page)
+    const editRulesButton = page.getByRole('button', { name: 'Edit Rules' })
+    await expect(editRulesButton).toBeVisible()
+    await editRulesButton.click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(
+      dialog.getByRole('heading', { name: 'Edit Rules' })
+    ).toBeVisible()
+
+    const saveButton = dialog.getByRole('button', { name: 'Save', exact: true })
+    await saveButton.scrollIntoViewIfNeeded()
+    await expect(saveButton).toBeVisible()
+    await saveButton.click()
+    await expect(dialog).toHaveCount(0)
+  })
 })

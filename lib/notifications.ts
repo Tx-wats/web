@@ -1,13 +1,25 @@
 import type { AlertPayload } from '@/types'
 import { NOTIFICATIONS_KEY } from '@/lib/storageKeys'
+import { getRuleMeta } from '@/lib/rules'
+import { formatAmount } from '@/lib/format'
 
 export const NOTIFY_THROTTLE_MS = 10000
+
+/**
+ * Background tabs poll at a slower cadence so notifications can still arrive
+ * while the user is looking elsewhere. Polling cannot run when the browser is
+ * closed; Web Push would be required for that (tracked as a follow-up).
+ */
+export const BACKGROUND_POLL_INTERVAL_MS = 120000
+
+const LEADER_LOCK_NAME = 'txwatch:alert-poll-leader'
 
 interface ContractNotificationState {
   lastNotifiedAt: number
   queuedAlerts: AlertPayload[]
   contractLabel: string
   contractPath: string
+  network?: string
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -57,18 +69,58 @@ export function disableNotifications(): void {
   } catch {}
 }
 
+/**
+ * Elect a single leader tab for background polling (see #43). Uses the Web
+ * Locks API when available so only one tab polls while hidden, avoiding
+ * duplicate notifications. Falls back to allowing polling when unsupported.
+ */
+export async function acquireBackgroundPollLeader(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('locks' in navigator)) return true
+  try {
+    return await navigator.locks.request(
+      LEADER_LOCK_NAME,
+      { ifAvailable: true },
+      async (lock) => lock !== null
+    )
+  } catch {
+    return true
+  }
+}
+
+function ruleLabel(ruleType: string): string {
+  try {
+    return getRuleMeta(ruleType).label
+  } catch {
+    return ruleType
+  }
+}
+
+function describeAlert(alert: AlertPayload): string {
+  const parts: string[] = [ruleLabel(alert.rule_triggered)]
+  if (alert.amount !== undefined && alert.amount !== null) {
+    parts.push(formatAmount(alert.amount))
+  }
+  if (alert.function_name) {
+    parts.push(alert.function_name)
+  }
+  return parts.join(' · ')
+}
+
 function showNotification(
   alerts: AlertPayload[],
   contractLabel: string,
-  contractPath: string
+  contractPath: string,
+  network?: string
 ): void {
+  const isMainnet = !network || network === 'mainnet'
+  const networkPrefix = isMainnet ? '' : `[${network}] `
   const title =
     alerts.length === 1
-      ? `New alert: ${contractLabel}`
-      : `${alerts.length} new alerts: ${contractLabel}`
+      ? `${networkPrefix}New alert: ${contractLabel}`
+      : `${networkPrefix}${alerts.length} new alerts: ${contractLabel}`
   const body =
     alerts.length === 1
-      ? `${alerts[0].rule_triggered} (${alerts[0].transaction_hash.slice(0, 12)}...)`
+      ? describeAlert(alerts[0])
       : `${alerts.length} transactions matched your rules`
   const n = new Notification(title, { body, tag: `txwatch:${contractPath}` })
   n.onclick = () => {
@@ -90,8 +142,13 @@ function flushQueuedAlerts(contractPath: string): void {
 
   const queued = state.queuedAlerts
   state.queuedAlerts = []
-  state.lastNotifiedAt += NOTIFY_THROTTLE_MS
-  showNotification(queued, state.contractLabel, state.contractPath)
+  state.lastNotifiedAt = Date.now()
+  showNotification(
+    queued,
+    state.contractLabel,
+    state.contractPath,
+    state.network
+  )
 }
 
 /** Notify per contract, delivering throttled alerts together after the cooldown. */
@@ -99,7 +156,8 @@ export function notifyNewAlerts(
   alerts: AlertPayload[],
   contractLabel: string,
   contractPath: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  network?: string
 ): boolean {
   if (alerts.length === 0 || !notificationsEnabled()) return false
 
@@ -107,12 +165,18 @@ export function notifyNewAlerts(
   if (!state || now - state.lastNotifiedAt >= NOTIFY_THROTTLE_MS) {
     const queuedAlerts = state?.queuedAlerts ?? []
     if (state?.timer) clearTimeout(state.timer)
-    showNotification([...queuedAlerts, ...alerts], contractLabel, contractPath)
+    showNotification(
+      [...queuedAlerts, ...alerts],
+      contractLabel,
+      contractPath,
+      network
+    )
     notificationStateByContract.set(contractPath, {
       lastNotifiedAt: now,
       queuedAlerts: [],
       contractLabel,
       contractPath,
+      network,
       timer: null,
     })
     return true
@@ -120,6 +184,7 @@ export function notifyNewAlerts(
 
   state.queuedAlerts.push(...alerts)
   state.contractLabel = contractLabel
+  if (network !== undefined) state.network = network
   if (!state.timer) {
     const remaining = Math.max(
       0,

@@ -152,6 +152,28 @@ describe('syncAlerts', () => {
     expect(getAlerts).toHaveBeenCalledWith('C1', 'testnet')
     expect(vi.mocked(apiFetch).mock.calls[0][0]).toContain('since=10')
   })
+
+  it('asks for a short overlap window before the newest local timestamp', async () => {
+    vi.mocked(getAlerts).mockReturnValue([mk('a', 'AnyTransaction', 600000)])
+    vi.mocked(apiFetch).mockResolvedValue([])
+    await syncAlerts('C1', 'testnet')
+    const url = vi.mocked(apiFetch).mock.calls[0][0]
+    const since = Number(new URL(url, 'http://x').searchParams.get('since'))
+    expect(since).toBeLessThan(600000)
+    expect(600000 - since).toBeGreaterThan(0)
+    expect(600000 - since).toBeLessThanOrEqual(5 * 60 * 1000)
+  })
+
+  it('catches an out-of-order alert that arrives after a newer one', async () => {
+    vi.mocked(getAlerts).mockReturnValue([mk('newer', 'AnyTransaction', 1000)])
+    vi.mocked(apiFetch).mockResolvedValue([
+      mk('newer', 'AnyTransaction', 1000),
+      mk('late', 'AnyTransaction', 900),
+    ])
+    const fresh = await syncAlerts('C1', 'testnet')
+    expect(fresh.map((a) => a.transaction_hash)).toEqual(['late'])
+    expect(addAlert).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('startAlertPolling', () => {

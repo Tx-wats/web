@@ -44,10 +44,28 @@ jobs:
       - name: Type-check
         run: npm run typecheck
 
+      # Fails the job on high or critical advisories so a vulnerable dependency
+      # cannot merge unnoticed. Dependabot (.github/dependabot.yml) opens the
+      # fix PRs; if an advisory has no fix yet, document the exception in the PR.
+      - name: Validate OpenAPI fixtures against the contract
+        run: npm run test:openapi
+
+      # Regenerates lib/api-types.ts from docs/openapi.yaml and fails when the
+      # committed file is stale, so the contract and the generated types can
+      # never drift apart.
+      - name: Check generated API types are up to date
+        run: |
+          npm run gen:api-types
+          if ! git diff --exit-code -- lib/api-types.ts; then
+            echo "::error::lib/api-types.ts is out of date. Run 'npm run gen:api-types' and commit the result."
+            exit 1
+          fi
+
       - name: Audit dependencies
         run: npm audit --audit-level=high
-        continue-on-error: true
 
+      # Runs the whole vitest suite (with coverage). A failing test fails this
+      # job, which is a required status check on `main`.
       - name: Test with coverage
         id: coverage
         run: npm run test:coverage
@@ -56,6 +74,32 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_API_URL: ''
+
+      # Reports the size of the client JavaScript emitted by `next build` and
+      # fails when it grows past the budget, so a bundle size regression shows
+      # up in the PR instead of in production load times. Raise
+      # BUNDLE_BUDGET_KB deliberately when a larger bundle is intended.
+      - name: Check bundle size
+        env:
+          BUNDLE_BUDGET_KB: '5120'
+        run: |
+          total_bytes=$(find .next/static -type f -name '*.js' -print0 | xargs -0 cat | wc -c)
+          total_kb=$((total_bytes / 1024))
+          {
+            echo '## Client bundle size'
+            echo
+            echo "- Total client JS: ${total_kb} KB (budget ${BUNDLE_BUDGET_KB} KB)"
+            echo
+            echo '| File | Size (KB) |'
+            echo '| --- | ---: |'
+            find .next/static -type f -name '*.js' -printf '%s %p
+' | sort -rn | head -10 | awk '{printf "| %s | %d |
+", $2, $1 / 1024}'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$total_kb" -gt "$BUNDLE_BUDGET_KB" ]; then
+            echo "::error::Client bundle is ${total_kb} KB, over the ${BUNDLE_BUDGET_KB} KB budget"
+            exit 1
+          fi
 
       - name: Upload Test Results
         if: always()

@@ -68,4 +68,24 @@ describe('Modal stack', () => {
     expect(screen.queryByRole('dialog', { name: 'Parent dialog' })).not.toBeInTheDocument()
     expect(parentTrigger).toHaveFocus()
   })
+
+  it('limits the panel height to the viewport and scrolls only the content region', () => {
+    render(
+      <Modal open onClose={() => {}} title="Tall dialog">
+        <p>Scrollable content</p>
+      </Modal>,
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Tall dialog' })
+    const panel = dialog.parentElement as HTMLElement
+    expect(panel.style.maxHeight).toContain('dvh')
+
+    const title = screen.getByText('Tall dialog')
+    const content = screen.getByText('Scrollable content')
+    const scrollRegion = content.parentElement as HTMLElement
+
+    expect(scrollRegion.style.overflowY).toBe('auto')
+    expect(scrollRegion).not.toContainElement(title)
+    expect(panel).toContainElement(title)
+  })
 })

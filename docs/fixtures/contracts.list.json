@@ -1,0 +1,47 @@
+[
+  {
+    "id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4:testnet",
+    "label": "Aquarius Pool",
+    "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+    "network": "testnet",
+    "rules": [
+      { "type": "LargeTransfer", "threshold_xlm": 1000, "asset": "XLM", "decimals": 7 },
+      { "type": "FunctionCalled", "function_name": "swap" },
+      {
+        "type": "AdminFunctionCalled",
+        "function_names": ["set_admin"],
+        "enabled": true
+      },
+      { "type": "AnyTransaction" },
+      { "type": "TransactionFailed", "enabled": false }
+    ],
+    "webhook_url": "https://hooks.example.com/txwatch",
+    "webhook_secret": "whsec_example_value",
+    "webhook_format": "slack",
+    "webhook_headers": {
+      "X-Custom-Header": "txwatch",
+      "Authorization": "Bearer example-token"
+    },
+    "previous_webhook_secret": "whsec_previous_example_value",
+    "previous_webhook_secret_expires_at": 1700003600000,
+    "enabled": true,
+    "created_at": 1700000000000,
+    "updated_at": 1700000500000
+  },
+  {
+    "id": "CBGDY5RGPLNGY5XZFDNZ5XWDGXHZWD4P6YQ5GXHZWD4P6YQ5GXH:testnet",
+    "label": "Payment Tracker",
+    "contract_id": "CBGDY5RGPLNGY5XZFDNZ5XWDGXHZWD4P6YQ5GXHZWD4P6YQ5GXH",
+    "network": "mainnet",
+    "rules": [
+      { "type": "LargeTransfer", "threshold_xlm": 5000, "asset": "USDC", "decimals": 6 }
+    ],
+    "webhook_url": "https://hooks.example.com/payments",
+    "webhook_format": "json",
+    "webhook_headers": {},
+    "previous_webhook_secret": null,
+    "previous_webhook_secret_expires_at": null,
+    "created_at": 1700000600000,
+    "updated_at": 1700000600000
+  }
+]

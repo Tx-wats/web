@@ -12,6 +12,7 @@ export default function NotificationToggle() {
   const [supported, setSupported] = useState(false)
   const [on, setOn] = useState(false)
   const [denied, setDenied] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -46,6 +47,7 @@ export default function NotificationToggle() {
   if (!supported) return null
 
   async function toggle() {
+    if (denied) return
     if (on) {
       disableNotifications()
       setOn(false)
@@ -53,16 +55,33 @@ export default function NotificationToggle() {
     }
     const ok = await enableNotifications()
     setOn(ok)
-    setDenied(!ok)
+    const blocked = Notification.permission === 'denied'
+    setDenied(blocked)
+    setDismissed(!ok && !blocked)
   }
 
   return (
-    <label className="flex items-center gap-2 text-sm text-zinc-300">
-      <input type="checkbox" checked={on} onChange={toggle} />
-      Browser notifications for new alerts
+    <div className="flex flex-col gap-1 text-sm text-zinc-300">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={toggle}
+          disabled={denied}
+        />
+        Browser notifications for new alerts
+      </label>
       {denied && (
-        <span className="text-xs text-red-400">Permission denied</span>
+        <p className="text-xs text-red-400">
+          Notifications are blocked. To re-enable them, open your browser
+          settings for this site and allow notifications, then reload the page.
+        </p>
       )}
-    </label>
+      {dismissed && !denied && (
+        <p className="text-xs text-zinc-400">
+          Notification permission was dismissed. You can try again.
+        </p>
+      )}
+    </div>
   )
 }

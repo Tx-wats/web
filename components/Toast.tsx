@@ -38,6 +38,15 @@ export default function Toast({
   const [isPaused, setIsPaused] = useState(false)
   const remainingTimeRef = useRef(duration)
   const timerStartedAtRef = useRef(0)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null)
+
+  // Errors and toasts with an action stay on screen longer (or until
+  // dismissed) so keyboard users have time to read and act on them (#663).
+  const effectiveDuration =
+    type === 'error' || (actionLabel && onAction)
+      ? Math.max(duration, 10000)
+      : duration
 
   const onCloseRef = useRef(onClose)
   useEffect(() => {
@@ -45,8 +54,8 @@ export default function Toast({
   }, [onClose])
 
   useEffect(() => {
-    remainingTimeRef.current = duration
-  }, [duration])
+    remainingTimeRef.current = effectiveDuration
+  }, [effectiveDuration])
 
   useEffect(() => {
     if (isPaused || !isVisible) return
@@ -57,9 +66,32 @@ export default function Toast({
       onCloseRef.current?.()
     }, remainingTimeRef.current)
     return () => clearTimeout(timer)
-  }, [duration, isPaused, isVisible])
+  }, [effectiveDuration, isPaused, isVisible])
+
+  // When a focused toast closes, move focus to a sensible fallback so
+  // keyboard users do not lose their position (#663).
+  useEffect(() => {
+    if (isVisible) return
+    const active = document.activeElement
+    const container = containerRef.current
+    const hadFocus =
+      container !== null && active !== null && container.contains(active)
+    if (!hadFocus) return
+
+    const previous = previouslyFocusedRef.current
+    if (previous && document.contains(previous)) {
+      previous.focus()
+    } else {
+      // Fall back to the toast region (or main content) if available.
+      const region =
+        document.querySelector<HTMLElement>('[data-toast-region]') ??
+        document.querySelector<HTMLElement>('main')
+      region?.focus()
+    }
+  }, [isVisible])
 
   if (!isVisible) return null
+=======
 
   const bgColor =
     type === 'success'
@@ -87,13 +119,39 @@ export default function Toast({
     setIsPaused(true)
   }
 
+  function handleFocus() {
+    if (!previouslyFocusedRef.current) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && !containerRef.current?.contains(active)) {
+        previouslyFocusedRef.current = active
+      }
+    }
+    pauseTimer()
+  }
+
+  function handleBlur(event: React.FocusEvent<HTMLDivElement>) {
+    // Focus moving within the toast should not resume the timer.
+    if (
+      event.relatedTarget instanceof Node &&
+      containerRef.current?.contains(event.relatedTarget)
+    ) {
+      return
+    }
+    setIsPaused(false)
+  }
+
   return (
     <div
+      ref={containerRef}
       role="status"
-      aria-live="polite"
+      // Errors interrupt so a failed save is heard immediately; successes wait
+      // for a pause in speech (#538).
+      aria-live={type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
       onMouseEnter={pauseTimer}
       onMouseLeave={() => setIsPaused(false)}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
       className={`w-full px-4 py-3 rounded-lg border ${bgColor} ${textColor} text-sm flex items-center gap-2 animate-toast-in`}
     >
       <span className="font-bold" aria-hidden="true">

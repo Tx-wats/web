@@ -172,12 +172,15 @@ export default function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative w-full max-w-md rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-xl outline-none"
+        className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-xl outline-none"
       >
-        <h2 id={titleId} className="text-lg font-semibold text-zinc-100">
+        <h2
+          id={titleId}
+          className="shrink-0 text-lg font-semibold text-zinc-100"
+        >
           {title}
         </h2>
-        <div className="mt-4">{children}</div>
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto">{children}</div>
       </div>
     </div>,
     document.body

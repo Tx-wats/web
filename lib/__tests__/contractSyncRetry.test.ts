@@ -22,6 +22,17 @@ import {
 } from '@/lib/contractSync'
 import type { WatchedContract } from '@/types'
 
+/** Error shaped like the ones thrown by contractsApi. */
+function apiError(status: number, message = `HTTP ${status}`, headers?: Record<string, string>) {
+  const err = new Error(message) as Error & {
+    status?: number
+    response?: { status: number; headers?: Record<string, string> }
+  }
+  err.status = status
+  err.response = { status, headers }
+  return err
+}
+
 const c = (id: string, label = id): WatchedContract => ({
   id,
   label,
@@ -127,5 +138,112 @@ describe('contract sync retries', () => {
     await syncSaveContract(c('a'), false)
     await syncDeleteContract('a')
     expect(getSyncQueue()).toEqual({})
+  })
+
+  describe('retry classification', () => {
+    it.each([
+      ['network error', new Error('Failed to fetch')],
+      ['408', apiError(408)],
+      ['429', apiError(429)],
+      ['500', apiError(500)],
+      ['503', apiError(503)],
+    ])('retries %s', async (_label, error) => {
+      vi.mocked(updateContract).mockRejectedValueOnce(error)
+      await syncSaveContract(c('a'), false)
+      expect(getSyncQueue().a).toMatchObject({ op: 'update', attempts: 1 })
+      vi.mocked(updateContract).mockResolvedValueOnce(c('a'))
+      vi.advanceTimersByTime(syncRetryDelay(1))
+      await retryPendingSyncs()
+      expect(updateContract).toHaveBeenCalledTimes(2)
+      expect(getSyncQueue().a).toBeUndefined()
+    })
+
+    it.each([
+      ['400', apiError(400, 'invalid contract id')],
+      ['422', apiError(422, 'rules must not be empty')],
+    ])('does not retry %s and surfaces the server message', async (_label, error) => {
+      vi.mocked(updateContract).mockRejectedValueOnce(error)
+      await syncSaveContract(c('a'), false)
+      expect(updateContract).toHaveBeenCalledTimes(1)
+      expect(getSyncQueue().a).toBeUndefined()
+      expect(getSyncStatuses().a.state).toBe('error')
+      expect(getSyncStatuses().a.error).toBe(error.message)
+    })
+
+    it('pauses on 401 without counting attempts and resumes when a key is saved', async () => {
+      vi.mocked(updateContract).mockRejectedValueOnce(apiError(401, 'unauthorized'))
+      await syncSaveContract(c('a'), false)
+      expect(getSyncQueue().a).toMatchObject({ op: 'update', attempts: 0 })
+      expect(getSyncStatuses().a.state).toBe('error')
+
+      // No retry while paused, even after backoff elapses.
+      vi.advanceTimersByTime(syncRetryDelay(1))
+      await retryPendingSyncs()
+      expect(updateContract).toHaveBeenCalledTimes(1)
+
+      // Saving a key resumes the queue.
+      vi.mocked(updateContract).mockResolvedValueOnce(c('a'))
+      await retryPendingSyncs()
+      expect(updateContract).toHaveBeenCalledTimes(2)
+      expect(getSyncQueue().a).toBeUndefined()
+      expect(getSyncStatuses().a.state).toBe('synced')
+    })
+  })
+
+  describe('Retry-After', () => {
+    it('waits for the Retry-After delay before retrying', async () => {
+      vi.mocked(updateContract).mockRejectedValueOnce(
+        apiError(429, 'too many requests', { 'retry-after': '30' }),
+      )
+      await syncSaveContract(c('a'), false)
+      expect(getSyncQueue().a).toMatchObject({ op: 'update', attempts: 1 })
+
+      vi.advanceTimersByTime(29_000)
+      await retryPendingSyncs()
+      expect(updateContract).toHaveBeenCalledTimes(1)
+
+      vi.mocked(updateContract).mockResolvedValueOnce(c('a'))
+      vi.advanceTimersByTime(1_000)
+      await retryPendingSyncs()
+      expect(updateContract).toHaveBeenCalledTimes(2)
+      expect(getSyncQueue().a).toBeUndefined()
+    })
+  })
+
+  describe('idempotency', () => {
+    it('reuses the same idempotency key across retries of a create', async () => {
+      vi.mocked(createContract)
+        .mockRejectedValueOnce(apiError(503))
+        .mockRejectedValueOnce(apiError(503))
+        .mockResolvedValueOnce(c('a'))
+      await syncSaveContract(c('a'), true)
+      vi.advanceTimersByTime(syncRetryDelay(1))
+      await retryPendingSyncs()
+      vi.advanceTimersByTime(syncRetryDelay(2))
+      await retryPendingSyncs()
+
+      expect(createContract).toHaveBeenCalledTimes(3)
+      const keys = vi
+        .mocked(createContract)
+        .mock.calls.map((call) => (call[1] as { idempotencyKey?: string } | undefined)?.idempotencyKey)
+      expect(keys[0]).toBeTruthy()
+      expect(new Set(keys).size).toBe(1)
+    })
+  })
+
+  describe('deleted contracts', () => {
+    it('does not queue a retry for a contract deleted while its create is in flight', async () => {
+      let rejectCreate: (err: unknown) => void = () => {}
+      vi.mocked(createContract).mockImplementation(
+        () => new Promise((_resolve, reject) => { rejectCreate = reject }),
+      )
+      const saving = syncSaveContract(c('a'), true)
+      await syncDeleteContract('a')
+      rejectCreate(apiError(503))
+      await saving
+
+      expect(getSyncQueue().a).toBeUndefined()
+      expect(getSyncStatuses().a?.state).not.toBe('error')
+    })
   })
 })
