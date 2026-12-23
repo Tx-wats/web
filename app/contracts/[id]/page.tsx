@@ -77,6 +77,9 @@ export default function ContractDetailPage({
   const [showEditRules, setShowEditRules] = useState(false)
   const [editedRules, setEditedRules] = useState<AlertRule[]>([])
   const [rulesError, setRulesError] = useState<string | null>(null)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   const [conflict, setConflict] = useState<{
     local: WatchedContract
@@ -289,6 +292,15 @@ export default function ContractDetailPage({
   }
 
   async function saveRules() {
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setRulesError(
+        isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.'
+      )
+      setUnfinishedRuleConfirmed(true)
+      return
+    }
     if (editedRules.length === 0) {
       setRulesError('Add at least one rule')
       return
@@ -333,7 +345,10 @@ export default function ContractDetailPage({
   }
 
   function hasUnsavedRuleChanges(): boolean {
-    return JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    return (
+      hasUnfinishedRule ||
+      JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    )
   }
 
   function handleCancelEdit() {
@@ -822,7 +837,15 @@ export default function ContractDetailPage({
       {/* Edit Rules Modal */}
       <Modal open={showEditRules} onClose={handleCancelEdit} title="Edit Rules">
         <div className="space-y-4">
-          <RuleBuilder rules={editedRules} onChange={setEditedRules} />
+          <RuleBuilder
+            rules={editedRules}
+            onChange={setEditedRules}
+            onDraftStateChange={(unfinished, editing) => {
+              setHasUnfinishedRule(unfinished)
+              setIsEditingRule(editing)
+              if (!unfinished) setUnfinishedRuleConfirmed(false)
+            }}
+          />
           {rulesError && <p className="text-sm text-red-400">{rulesError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button
