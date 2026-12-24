@@ -8,30 +8,6 @@ export {
   sorobanRpcUrl,
 } from './networkUrls.mjs'
 
-export const STELLAR_EXPERT_BASE = 'https://stellar.expert/explorer'
-
-export function resolveExplorerNetwork(network?: string): string {
-  if (!network) return 'public'
-  const lower = network.toLowerCase()
-  if (lower === 'mainnet') return 'public'
-  return lower
-}
-
-export function explorerTxUrl(
-  network: Network | string,
-  txHash: string
-): string {
-  const net = resolveExplorerNetwork(network)
-  return `${STELLAR_EXPERT_BASE}/${net}/tx/${txHash}`
-}
-
-export function explorerContractUrl(
-  network: Network | string,
-  contractId: string
-): string {
-  const net = resolveExplorerNetwork(network)
-  return `${STELLAR_EXPERT_BASE}/${net}/contract/${contractId}`
-}
 export {
   STELLAR_EXPERT_BASE,
   explorerTxUrl,
@@ -272,29 +248,9 @@ export function validateWebhookUrl(
   network: Network,
   allowedPorts: readonly number[] = DEFAULT_ALLOWED_PORTS
 ): WebhookUrlValidationResult {
-  const result = (
-    code: WebhookUrlErrorCode | null
-  ): WebhookUrlValidationResult => ({
-    valid: code === null || code === 'http_warning',
-    code,
-    warning: code === 'http_warning',
-    message: webhookUrlMessage(code),
-  })
+  const re
 
-  if (!isValidUrl(url)) return result('invalid_url')
-
-  try {
-    const u = new URL(url)
-
-    // Reject URLs with embedded credentials
-    if (u.username || u.password) return result('credentials_in_url')
-
-    // Reject loopback, private, link-local and other reserved ranges (#260)
-    const hostClass = classifyHost(u.hostname)
-    if (hostClass === 'loopback') return result('loopback_not_allowed')
-    if (hostClass === 'linkLocal') return result('link_local_not_allowed')
-    if (hostClass === 'private') return result('private_ip_not_allowed')
-
+/* … truncated 1014 chars — edit only what you need near the top … */
     // Reject ports outside the allowlist (#619)
     if (!isAllowedPort(u, allowedPorts)) return result('port_not_allowed')
 
