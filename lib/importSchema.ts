@@ -19,6 +19,7 @@ import { sanitizeAdminFunctionNames } from '@/lib/soroban'
 import { generateId } from '@/lib/id'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 import { validateAlertPayload } from '@/lib/alertSource'
+import { DEFAULT_RETENTION_DAYS, normalizeRetentionDays } from '@/lib/retentionConfig'
 import { isValidTimestamp } from '@/lib/timestamp'
 import { MAX_RULES_PER_CONTRACT } from '@/lib/storage'
 
@@ -195,7 +196,7 @@ export function buildSnapshot(
 }
 
 const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
-  retentionDays: 30,
+  retentionDays: DEFAULT_RETENTION_DAYS,
   notificationPreference: 'all',
   viewPreferences: {},
 }
@@ -212,10 +213,8 @@ export function normalizeSettings(input: unknown): BackupSettings {
     return { ...DEFAULT_BACKUP_SETTINGS }
   const s = input as Record<string, unknown>
   const retentionDays =
-    typeof s.retentionDays === 'number' &&
-    Number.isFinite(s.retentionDays) &&
-    s.retentionDays >= 0
-      ? s.retentionDays
+    typeof s.retentionDays === 'number'
+      ? normalizeRetentionDays(s.retentionDays)
       : DEFAULT_BACKUP_SETTINGS.retentionDays
   const notificationPreference = NOTIFICATION_PREFERENCES.includes(
     s.notificationPreference as NotificationPreference

@@ -9,10 +9,15 @@ import { HORIZON_URLS } from './stellar'
 import { safeParseStorage, storageLogger } from './storageLogger'
 import { isValidTimestamp } from './timestamp'
 import {
+  DEFAULT_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  normalizeRetentionDays,
+} from './retentionConfig'
+import {
   CONTRACTS_KEY,
   ALERTS_KEY,
   STORAGE_VERSION_KEY,
-  RETENTION_KEY,
+  ALERT_RETENTION_DAYS_KEY as RETENTION_KEY,
   ALERT_CAP_KEY,
   TXWATCH_KEYS,
 } from './storageKeys'
@@ -163,7 +168,6 @@ function load<T>(key: string): T[] {
 const STORAGE_QUOTA_BYTES = 5 * 1024 * 1024
 const MAX_ALERTS_PER_CONTRACT = 500
 export const MAX_RULES_PER_CONTRACT = 20
-const DEFAULT_RETENTION_DAYS = 90
 const ALERTS_PRUNED_EVENT = 'txwatch:alerts-pruned'
 
 export interface AlertPruneResult {
@@ -206,7 +210,6 @@ export function getMaxAlertsPerContract(): number {
 }
 
 export function getMaxAlertsPerContract(): number {
-=======
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()
@@ -223,16 +226,20 @@ export function setMaxAlertsPerContract(cap: number): void {
 }
 
 export function getRetentionDays(): number {
-  const raw = Number(getStorage()?.getItem(RETENTION_KEY))
-  return Number.isFinite(raw) && raw >= 1
-    ? Math.floor(raw)
-    : DEFAULT_RETENTION_DAYS
+  const raw = getStorage()?.getItem(RETENTION_KEY)
+  return raw === null || raw === undefined
+    ? DEFAULT_RETENTION_DAYS
+    : normalizeRetentionDays(Number(raw))
 }
 
 export function setRetentionDays(days: number) {
   const storage = getStorage()
-  if (!storage || !Number.isFinite(days) || days < 1) return
-  setTrackedItem(storage, RETENTION_KEY, String(Math.floor(days)))
+  if (!storage || !Number.isFinite(days) || days < MIN_RETENTION_DAYS) return
+  setTrackedItem(
+    storage,
+    RETENTION_KEY,
+    String(normalizeRetentionDays(days))
+  )
   pruneOldAlerts()
 }
 
@@ -772,6 +779,15 @@ export function exportAllStorageData(): Record<string, string> {
   return data
 }
 
+/** Fired on window in this tab when TxWatch data is reset (#368). */
+export const TXWATCH_RESET_EVENT = 'txwatch:reset'
+
+/**
+ * Written then immediately removed from localStorage to trigger a native
+ * cross-tab `storage` event, so other open tabs can react to a reset (#368).
+ */
+const RESET_BROADCAST_KEY = 'txwatch_reset_broadcast'
+
 export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
   const targets = keys.filter((key) => TXWATCH_KEYS.includes(key))
   invalidateStorageSize()
@@ -794,6 +810,37 @@ export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
         // best effort
       }
     }
+  }
+
+  if (typeof window !== 'undefined') {
+    // Same-tab listeners (sync queue, notification state, the page itself).
+    window.dispatchEvent(new Event(TXWATCH_RESET_EVENT))
+    // Cross-tab listeners: removing the key right after setting it still
+    // fires a native `storage` event in every *other* tab on this origin.
+    try {
+      window.localStorage.setItem(RESET_BROADCAST_KEY, String(Date.now()))
+      window.localStorage.removeItem(RESET_BROADCAST_KEY)
+    } catch {
+      // best effort
+    }
+  }
+}
+
+/**
+ * Subscribe to a TxWatch data reset, in this tab and in other open tabs.
+ * Returns an unsubscribe function.
+ */
+export function onTxWatchReset(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handleReset = () => callback()
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === RESET_BROADCAST_KEY) callback()
+  }
+  window.addEventListener(TXWATCH_RESET_EVENT, handleReset)
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    window.removeEventListener(TXWATCH_RESET_EVENT, handleReset)
+    window.removeEventListener('storage', handleStorage)
   }
 }
 

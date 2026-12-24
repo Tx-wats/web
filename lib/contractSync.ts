@@ -6,6 +6,7 @@ import {
   deleteContract,
   replaceContracts,
   onContractsChange,
+  onTxWatchReset,
 } from '@/lib/storage'
 import {
   isApiConfigured,
@@ -20,6 +21,7 @@ import {
   SYNC_QUEUE_KEY,
   SYNC_STATUS_KEY,
   CONTRACT_SYNC_CURSOR_KEY,
+  IDEMPOTENCY_KEY,
 } from '@/lib/storageKeys'
 import {
   parseWebhookSecretPrevious,
@@ -85,9 +87,6 @@ export interface PendingSync {
   idempotencyKey?: string
 }
 
-/** Storage key for the per-contract idempotency keys used by create retries. */
-const IDEMPOTENCY_KEY = 'txwatch:idempotency-keys'
-
 function getIdempotencyKeys(): Record<string, string> {
   try {
     return JSON.parse(localStorage.getItem(IDEMPOTENCY_KEY) ?? '{}')
@@ -129,6 +128,14 @@ const inFlight = new Map<string, Promise<SyncResult>>()
 
 /** Set while the queue is paused because the API rejected our key (401). */
 let queuePaused = false
+
+// Drop in-flight bookkeeping on a full reset (#368) so a stale entry can't
+// block a future delete or make retryPendingSyncs/retryContractSync think a
+// push is still running after "Reset app data".
+onTxWatchReset(() => {
+  inFlight.clear()
+  queuePaused = false
+})
 
 export function isSyncQueuePaused(): boolean {
   return queuePaused
@@ -725,6 +732,10 @@ export async function refreshContracts(): Promise<{
       cursor = page.nextCursor
     }
 
+    const remoteIds = new Set(fetched.map((c) => c.id))
+    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
+    replaceContracts([...fetched, ...localOnly])
+    fetched.forEach((c) => {
     const queue = getSyncQueue()
     const local = getContracts()
     const localById = new Map(local.map((c) => [c.id, c]))

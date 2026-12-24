@@ -2,6 +2,7 @@ import type { AlertPayload } from '@/types'
 import { NOTIFICATIONS_KEY } from '@/lib/storageKeys'
 import { getRuleMeta } from '@/lib/ruleMeta'
 import { formatAmount } from '@/lib/format'
+import { onTxWatchReset } from '@/lib/storage'
 
 export const NOTIFY_THROTTLE_MS = 10000
 
@@ -25,6 +26,16 @@ interface ContractNotificationState {
 
 const notificationStateByContract = new Map<string, ContractNotificationState>()
 let navigateToContract: ((path: string) => void) | null = null
+
+// Drop queued/throttled per-contract notification state on a full reset
+// (#368) so a stale timer or queued alert for a now-deleted contract can't
+// fire a notification after "Reset app data".
+onTxWatchReset(() => {
+  for (const state of notificationStateByContract.values()) {
+    if (state.timer) clearTimeout(state.timer)
+  }
+  notificationStateByContract.clear()
+})
 
 export function registerNotificationNavigation(
   navigate: (path: string) => void

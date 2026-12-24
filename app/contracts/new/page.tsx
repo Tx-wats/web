@@ -23,6 +23,7 @@ import {
 } from '@/lib/stellar'
 import { syncSaveContract } from '@/lib/contractSync'
 import { getContracts } from '@/lib/storage'
+import { NEW_CONTRACT_DRAFT_KEY, DUPLICATE_CONTRACT_KEY, LAST_CREATED_CONTRACT_KEY } from '@/lib/storageKeys'
 import {
   buildTestWebhookPayload,
   describeRule,
@@ -148,7 +149,7 @@ export default function NewContractPage() {
   )
 
   useEffect(() => {
-    if (sessionStorage.getItem(DRAFT_KEY) && !isDirty) {
+    if (sessionStorage.getItem(NEW_CONTRACT_DRAFT_KEY) && !isDirty) {
       setDraftExists(true)
     }
   }, [isDirty])
@@ -161,7 +162,7 @@ export default function NewContractPage() {
       draftTimerRef.current = setTimeout(() => {
         draftTimerRef.current = null
         sessionStorage.setItem(
-          DRAFT_KEY,
+          NEW_CONTRACT_DRAFT_KEY,
           JSON.stringify({
             label,
             contract_id: contractId,
@@ -197,7 +198,7 @@ export default function NewContractPage() {
 
   function restoreDraft() {
     try {
-      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)
+      const draft = JSON.parse(sessionStorage.getItem(NEW_CONTRACT_DRAFT_KEY)!)
       if (typeof draft !== 'object' || draft === null)
         throw new Error('invalid draft')
       const draftNetwork = draft.network ?? 'testnet'
@@ -240,7 +241,7 @@ export default function NewContractPage() {
           : 'Re-enter your webhook secret.'
       )
     } catch {
-      sessionStorage.removeItem(DRAFT_KEY)
+      sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
       setPrefillNotice(
         'The saved draft was out of date or invalid and has been discarded.'
       )
@@ -249,6 +250,7 @@ export default function NewContractPage() {
   }
 
   function discardDraft() {
+    sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current)
       draftTimerRef.current = null
@@ -332,8 +334,8 @@ export default function NewContractPage() {
   useEffect(() => {
     let raw: string | null = null
     try {
-      raw = sessionStorage.getItem('txwatch_duplicate_contract')
-      if (raw) sessionStorage.removeItem('txwatch_duplicate_contract')
+      raw = sessionStorage.getItem(DUPLICATE_CONTRACT_KEY)
+      if (raw) sessionStorage.removeItem(DUPLICATE_CONTRACT_KEY)
     } catch {
       return
     }
@@ -566,12 +568,12 @@ export default function NewContractPage() {
       return
     }
 
-    sessionStorage.removeItem(DRAFT_KEY)
+    sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
 
     // Consumed by ContractsClient to highlight the newly created contract in
     // the list. Keep this key in sync with that reader.
     try {
-      sessionStorage.setItem('txwatch_last_created_contract', contract.id)
+      sessionStorage.setItem(LAST_CREATED_CONTRACT_KEY, contract.id)
     } catch {
       // ignore
     }

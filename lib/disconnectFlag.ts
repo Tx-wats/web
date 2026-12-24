@@ -9,7 +9,9 @@
  * Only a boolean marker is stored, never the public key.
  */
 
-export const USER_DISCONNECTED_KEY = 'txwatch_user_disconnected'
+import { USER_DISCONNECTED_KEY } from '@/lib/storageKeys'
+
+export { USER_DISCONNECTED_KEY }
 
 /** Shown after a disconnect: the app cannot revoke access inside Freighter. */
 export const FREIGHTER_REVOKE_HINT =

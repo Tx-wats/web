@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { runMigrations } from '@/lib/migrations'
+import { onTxWatchReset } from '@/lib/storage'
 import { onStorageError, getQuarantinedEntries } from '@/lib/storage'
 
 interface QuarantinedEntry {
@@ -16,6 +17,18 @@ export default function StorageBootstrap() {
     runMigrations()
   }, [])
 
+  // "Reset app data" (#368) clears storage but previously left this tab's
+  // React state (and every other open tab) showing the deleted contracts.
+  // Reload every tab that notices the reset, including the one that
+  // triggered it.
+  useEffect(() => {
+    return onTxWatchReset(() => {
+      window.location.reload()
+    })
+  }, [])
+
+  return null
+}
   useEffect(() => {
     const unsubscribe = onStorageError((error) => {
       if (error?.quarantineKey) {

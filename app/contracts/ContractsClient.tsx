@@ -10,6 +10,7 @@ import {
   isAlertRuleType,
 } from '@/types'
 import { getContracts, getAlerts } from '@/lib/storage'
+import { LAST_CREATED_CONTRACT_KEY } from '@/lib/storageKeys'
 import {
   refreshContracts,
   syncDeleteContract,
@@ -179,10 +180,10 @@ export default function ContractsClient() {
 
   useEffect(() => {
     try {
-      const id = sessionStorage.getItem('txwatch_last_created_contract')
+      const id = sessionStorage.getItem(LAST_CREATED_CONTRACT_KEY)
       if (id) {
         setHighlightedId(id)
-        sessionStorage.removeItem('txwatch_last_created_contract')
+        sessionStorage.removeItem(LAST_CREATED_CONTRACT_KEY)
         if (highlightTimer.current) clearTimeout(highlightTimer.current)
         highlightTimer.current = setTimeout(() => {
           setHighlightedId(null)

@@ -2,6 +2,7 @@
 
 import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
+import AlertCapSetting from '@/components/AlertCapSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
 import StorageUsageMeter from '@/components/StorageUsageMeter'
@@ -25,6 +26,10 @@ export default function SettingsPage() {
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
+  }, [])
+
+  useEffect(() => {
     setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
@@ -109,6 +114,7 @@ export default function SettingsPage() {
       <h1 className="text-2xl font-bold">Settings</h1>
       <ContractImportExport />
       <RetentionSetting />
+      <AlertCapSetting />
       <ApiKeySetting />
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">API Key</h2>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule, WebhookFormat, isRuleEnabled } from '@/types'
 import { WEBHOOK_FORMAT_LABELS, suggestWebhookFormat } from '@/lib/webhookFormat'
+import { DUPLICATE_CONTRACT_KEY } from '@/lib/storageKeys'
 import WebhookFormatField from '@/components/WebhookFormatField'
 import {
   syncSaveContract,
@@ -16,6 +17,7 @@ import {
   getAlerts,
   getContracts,
   deleteAlertsByNetwork,
+  getMaxAlertsPerContract,
 } from '@/lib/storage'
 import {
   truncateId,
@@ -325,7 +327,7 @@ export default function ContractDetailPage({
     try {
       const headerNames = Object.keys(contract.webhook_headers ?? {})
       sessionStorage.setItem(
-        'txwatch_duplicate_contract',
+        DUPLICATE_CONTRACT_KEY,
         JSON.stringify({
           label: `${contract.label} (copy)`,
           webhook_url: contract.webhook_url,
@@ -1345,6 +1347,13 @@ export default function ContractDetailPage({
           <NotificationToggle />
         </div>
 
+        {alerts.length >= getMaxAlertsPerContract() && (
+          <p className="text-xs text-amber-400">
+            This contract has reached the alert cap ({getMaxAlertsPerContract()}). Older
+            alerts are being dropped as new ones arrive; raise the cap in Settings to keep
+            more history.
+          </p>
+        )}
         <WebhookLog alerts={alerts} network={contract.network} />
       </div>
     </div>

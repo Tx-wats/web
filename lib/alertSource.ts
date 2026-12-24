@@ -148,7 +148,7 @@ export function filterNewAlerts(
 }
 
 /**
- * Parse the cached `txwatch_alerts` array once and return the latest alert
+ * Parse the cached alerts array (see ALERTS_KEY) once and return the latest alert
  * timestamp per contract. Keyed by `${network}:${contract_id}` to avoid
  * cross-network mixing, and also by `contract_id` for backward compatibility.
  */
