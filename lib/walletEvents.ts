@@ -92,7 +92,7 @@ export function broadcastWalletChange(
           network: detail.network ?? null,
           networkPassphrase: detail.networkPassphrase ?? null,
         }
-  lastKnownPublicKey = publicKey
+  lastKnownPublicKey = payload.publicKey
 
   // Never persist the key; just make sure no stale copy survives.
   clearPersistedPublicKey()
@@ -150,13 +150,13 @@ export function subscribeWallet(
 
   const handler = (event: Event) => {
     const detail = (event as CustomEvent<WalletChangeDetail>).detail
-    listener({
+    const payload: WalletChangeDetail = {
       publicKey: detail ? detail.publicKey ?? null : null,
       network: detail ? detail.network ?? null : null,
       networkPassphrase: detail ? detail.networkPassphrase ?? null : null,
-    })
-    lastKnownPublicKey = detail ? detail.publicKey : null
-    listener(detail ? detail.publicKey : null)
+    }
+    lastKnownPublicKey = payload.publicKey
+    listener(payload)
   }
 
   window.addEventListener(WALLET_EVENT, handler)
@@ -164,13 +164,13 @@ export function subscribeWallet(
   const channel = getWalletChannel()
   const channelHandler = (event: MessageEvent<WalletChangeDetail>) => {
     const detail = event.data
-    listener({
+    const payload: WalletChangeDetail = {
       publicKey: detail ? detail.publicKey ?? null : null,
       network: detail ? detail.network ?? null : null,
       networkPassphrase: detail ? detail.networkPassphrase ?? null : null,
-    })
-    lastKnownPublicKey = detail ? (detail.publicKey ?? null) : null
-    listener(detail ? (detail.publicKey ?? null) : null)
+    }
+    lastKnownPublicKey = payload.publicKey
+    listener(payload)
   }
 
   if (channel) {

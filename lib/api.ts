@@ -16,6 +16,7 @@ import type {
 import { isValidFunctionName } from '@/lib/soroban'
 import { largeTransferAssetLabel } from '@/types'
 import type { AlertPayload, AlertRule, Network } from '@/types'
+import { isValidTimestamp } from '@/lib/timestamp'
 
 // ... existing imports and code above remain unchanged ...
 
@@ -255,6 +256,47 @@ export function normalizeListPage<T>(body: unknown): ListPage<T> {
   return { items: [], next_cursor: null }
 }
 
+/**
+ * Whether a record carries a `timestamp` field that cannot be converted to a
+ * Date (or is implausibly far in the future). Such records would crash the
+ * alert log, CSV export and contract cards when they call `toISOString()`.
+ */
+function hasInvalidTimestamp(record: unknown): boolean {
+  if (!record || typeof record !== 'object') return false
+  const value = (record as Record<string, unknown>).timestamp
+  if (value === undefined || value === null) return false
+  return !isValidTimestamp(value)
+}
+
+/**
+ * Drop records whose `timestamp` cannot be converted to a Date, so one bad
+ * record from the API cannot crash the UI (#600).
+ */
+export function filterValidTimestamps<T>(items: T[]): T[] {
+  return items.filter((item) => !hasInvalidTimestamp(item))
+}
+
+/**
+ * Validate an alert payload received from the API. Returns the payload when
+ * its timestamp is usable, otherwise `null`.
+ */
+export function parseAlertPayload(body: unknown): AlertPayload | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const payload = body as AlertPayload
+  if (!isValidTimestamp(payload.timestamp)) return null
+  return payload
+}
+
+/**
+ * Validate a watched-contract record received from the API. Returns the
+ * record when its timestamp (if present) is usable, otherwise `null`.
+ */
+export function parseContractRecord(body: unknown): WatchedContract | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  if (hasInvalidTimestamp(body)) return null
+  return body as WatchedContract
+}
+
 /** Fetch a single page of a paginated list endpoint. */
 export async function fetchListPage<T>(
   path: string,
@@ -262,7 +304,8 @@ export async function fetchListPage<T>(
   options?: RequestInit & { timeoutMs?: number }
 ): Promise<ListPage<T>> {
   const body = await apiFetch<unknown>(`${path}${buildListQuery(params)}`, options)
-  return normalizeListPage<T>(body)
+  const page = normalizeListPage<T>(body)
+  return { ...page, items: filterValidTimestamps(page.items) }
 }
 
 export interface FetchAllPagesOptions<T> extends ListPageParams {
@@ -344,8 +387,7 @@ export const TEST_CONTRACT_ID =
 export function describeRule(rule: AlertRule): string {
   switch (rule.type) {
     case 'LargeTransfer':
-      return `${rule.type} (over ${formatThresholdXlm(rule.threshold_xlm)} XLM)`
-      return `${rule.type} (over ${rule.threshold_xlm} ${largeTransferAssetLabel(rule)})`
+      return `${rule.type} (over ${formatThresholdXlm(rule.threshold_xlm)} ${largeTransferAssetLabel(rule)})`
     case 'FunctionCalled':
       return `${rule.type} (${rule.function_name.trim()})`
     case 'AdminFunctionCalled':
@@ -572,8 +614,7 @@ export function startSyncRetries(
     p.label.length > MAX_TEST_LABEL_LENGTH
   )
     return null
-  if (typeof p.timestamp !== 'number' || !Number.isFinite(p.timestamp))
-    return null
+  if (!isValidTimestamp(p.timestamp, now)) return null
   if (Math.abs(now - p.timestamp) > maxSkewMs) return null
   if (
     typeof p.transaction_hash !== 'string' ||
@@ -631,6 +672,9 @@ export async function sendTestWebhook(
     'payload' in options && options.payload
       ? options.payload
       : buildTestWebhookPayload(options)
+  if (!isValidTimestamp(payload.timestamp)) {
+    throw new Error('Test payload timestamp is out of range')
+  }
 
   const externalSignal =
     typeof signalOrTimeoutMs === 'number' ? undefined : signalOrTimeoutMs
