@@ -128,7 +128,11 @@ export function getMaxAlertsPerContract(): number {
 export function setMaxAlertsPerContract(cap: number): void {
   const storage = getStorage()
   if (!storage || !Number.isFinite(cap) || cap < 1) return
-  storage.setItem(ALERT_CAP_KEY, String(Math.floor(cap)))
+  try {
+    setTrackedItem(storage, ALERT_CAP_KEY, String(Math.floor(cap)))
+  } catch {
+    // best effort
+  }
 }
 
 export function getRetentionDays(): number {
@@ -184,7 +188,6 @@ function getStorageSize(): number {
     if (!key) continue
     const value = storage.getItem(key)
     if (value !== null) {
-      size += (value.length + key.length) * 2
       size += entrySize(key, value)
     }
   }
@@ -276,14 +279,14 @@ function writeItemWithPrune(
   value: string
 ): { ok: boolean; prune: AlertPruneResult } {
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune: NO_PRUNE }
   } catch (err) {
     if (!isQuotaError(err)) return { ok: false, prune: NO_PRUNE }
   }
   const prune = trimAlertsToRetention()
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune }
   } catch {
     return { ok: false, prune }
@@ -556,17 +559,20 @@ export function replaceAlerts(alerts: AlertPayload[]): boolean {
   return save(ALERTS_KEY, valid)
 }
 
-// Rewrites `contract_id` on every alert matching `oldContractId` so alert history
-// survives when an imported contract is re-keyed under a new id.
+// Rewrites `contract_id` on every alert matching `oldContractId` (optionally
+// scoped to a network) so alert history survives when an imported contract is
+// re-keyed under a new on-chain contract id.
 export function rekeyAlerts(
   oldContractId: string,
-  newContractId: string
+  newContractId: string,
+  network?: string
 ): boolean {
   if (oldContractId === newContractId) return true
   const alerts = load<AlertPayload>(ALERTS_KEY)
   let changed = false
   const next = alerts.map((a) => {
     if (a.contract_id !== oldContractId) return a
+    if (network !== undefined && a.network !== network) return a
     changed = true
     return { ...a, contract_id: newContractId }
   })
