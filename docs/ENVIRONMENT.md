@@ -34,10 +34,11 @@ Templates must be `http(s)` URLs that contain `{hash}`. An invalid template is i
 
 ## Security and diagnostics
 
-| Variable        | Required | Default | Purpose                                                                                                                                        |
-| --------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ENABLE_HSTS`   | No       | unset   | Set to `true` for production deployments served over HTTPS to add the conditional `Strict-Transport-Security` header. Read on the server only. |
-| `DEBUG_STORAGE` | No       | unset   | Set to `true` to log storage read and write problems outside development builds.                                                               |
+| Variable             | Required | Default | Purpose                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ENABLE_HSTS`        | No       | unset   | Set to `true` for production deployments served over HTTPS to add the conditional `Strict-Transport-Security` header. Read on the server only.                                                                                                                                                                                                                                                |
+| `DEBUG_STORAGE`      | No       | unset   | Set to `true` to log storage read and write problems outside development builds.                                                                                                                                                                                                                                                                                                              |
+| `TRUSTED_PROXY_HOPS` | No       | `0`     | Number of reverse proxies in front of the app whose `X-Forwarded-For` entries are trusted when deriving the client address for rate limiting. With the default `0` the limiter uses the socket address (`req.ip`). Under `next start`, Next.js 14 does not populate `req.ip` for route handlers, so every visitor shares one `unknown` bucket; set this to the number of proxies you run (for example `1` behind a single nginx or load balancer) so each client gets its own limit. When no client address can be determined, a warning is logged once and the shared bucket is used. |
 
 `NODE_ENV` is set by Next.js and should not be set by hand.
 
@@ -47,3 +48,4 @@ Templates must be `http(s)` URLs that contain `{hash}`. An invalid template is i
 - No network overrides: public Horizon and Soroban RPC endpoints are used.
 - No explorer templates: stellar.expert links are used.
 - No `ENABLE_HSTS`: only the conditional production HSTS header is skipped; the other security headers in `next.config.mjs` are always sent.
+- No `TRUSTED_PROXY_HOPS`: the socket address is used for rate limiting. Under `next start` that address is unavailable, so all visitors share one bucket and a warning is logged once; set the variable to the number of proxies in front of the app to give each client its own limit.

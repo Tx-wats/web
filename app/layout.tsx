@@ -166,19 +166,9 @@ export function OfflineBanner() {
     <div
       role="status"
       aria-live="polite"
-      style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 1000,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '0.75rem',
-        padding: '0.5rem 1rem',
-        background: online ? '#fef3c7' : '#fee2e2',
-        color: '#111827',
-        fontSize: '0.875rem',
-      }}
+      className={`sticky top-0 z-[1000] flex items-center justify-between gap-3 px-4 py-2 text-sm text-gray-900 ${
+        online ? 'bg-amber-100' : 'bg-red-100'
+      }`}
     >
       <span>
         {online ? 'Back online' : 'You are offline'}
@@ -191,15 +181,9 @@ export function OfflineBanner() {
           type="button"
           onClick={handleRetryAll}
           disabled={retrying}
-          style={{
-            padding: '0.25rem 0.75rem',
-            borderRadius: '0.375rem',
-            border: '1px solid #111827',
-            background: 'transparent',
-            color: '#111827',
-            cursor: retrying ? 'default' : 'pointer',
-            fontSize: '0.8125rem',
-          }}
+          className={`rounded-md border border-gray-900 bg-transparent px-3 py-1 text-[0.8125rem] text-gray-900 ${
+            retrying ? 'cursor-default' : 'cursor-pointer'
+          }`}
         >
           {retrying ? 'Retrying…' : 'Retry all'}
         </button>

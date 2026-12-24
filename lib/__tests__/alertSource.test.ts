@@ -98,6 +98,9 @@ describe('alert response validation', () => {
     expect(
       validateAlertPayload({ ...coreAlerts[0], timestamp: '2024-01-01' })
     ).toMatch(/timestamp/)
+    expect(
+      validateAlertPayload({ ...coreAlerts[0], asset: 123 })
+    ).toMatch(/asset must be a string/)
     vi.mocked(apiFetch).mockResolvedValue({ alerts: 'nope' })
     await expect(fetchAlerts('C1', 'mainnet')).rejects.toThrow(
       /expected an array/
@@ -114,6 +117,15 @@ describe('alert response validation', () => {
       /Invalid alerts response/
     )
     expect(addAlert).not.toHaveBeenCalled()
+  })
+
+  it('accepts optional asset for XLM, token, and unknown-asset alerts', () => {
+    const xlm = { ...coreAlerts[0], amount: 100, asset: 'XLM' }
+    const usdc = { ...coreAlerts[0], amount: 250, asset: 'USDC' }
+    const unknown = { ...coreAlerts[0], amount: 50 }
+    expect(validateAlertPayload(xlm)).toEqual(xlm)
+    expect(validateAlertPayload(usdc)).toEqual(usdc)
+    expect(validateAlertPayload(unknown)).toEqual(unknown)
   })
 })
 

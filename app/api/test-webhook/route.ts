@@ -6,7 +6,6 @@ import {
   parseSignatureTimestamp,
 } from '@/lib/webhookSignature'
 import { TEST_PAYLOAD_MAX_SKEW_MS, parseCanonicalTestPayload } from '@/lib/api'
-import { classifyHost, isIpLiteral } from '@/lib/ipRanges'
 import type { LookupAddress } from 'node:dns'
 import { isWebhookFormat, type WebhookFormat } from '@/types'
 import { selectTestDeliveryHeaders } from '@/lib/webhookHeaders'
@@ -19,6 +18,7 @@ import {
   redirectTarget,
   resolvePublicAddresses,
 } from '@/lib/webhookProxy'
+import { WEBHOOK_URL_MESSAGES, validateWebhookUrl } from '@/lib/stellar'
 
 /**
  * Request bodies are small ({ url, body, signature, format, payload, headers }).
@@ -107,11 +107,21 @@ export async function POST(req: NextRequest) {
     return fail(400, 'Do not send the signing secret; send a signature')
   if (!url || typeof url !== 'string')
     return fail(400, 'A valid url is required')
+  // Replays (#616) send a real alert through the same path as test
+  // deliveries: same signing, formats, headers, timeout and rate limit.
+  const replay = data.replay === true
+  if (data.replay !== undefined && typeof data.replay !== 'boolean')
+    return fail(400, 'replay must be a boolean')
+  if (replay && (typeof data.alertId !== 'string' || !data.alertId))
+    return fail(400, 'A valid alertId is required for replays')
   // Default to the raw JSON payload; Slack and Discord bodies are checked
   // against the alert they summarise (#409).
   const format = data.format ?? 'json'
   if (!isWebhookFormat(format)) return fail(400, 'Unsupported webhook format')
 
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
   // Signature computed in the browser over `body` (lib/webhookSignature).
   // The proxy cannot verify it (it has no secret), so it checks the shape
   // and freshness of the timestamp.
@@ -127,6 +137,18 @@ export async function POST(req: NextRequest) {
   if (
     typeof body !== 'string' ||
     !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
+  const parsedPayload =
+    typeof body === 'string'
+      ? parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+          now,
+        })
+      : null
+  if (!parsedPayload) {
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+      now,
+    })
   ) {
     // Distinguish a stale/future payload so the user can check their clock.
     const stale =
@@ -138,6 +160,32 @@ export async function POST(req: NextRequest) {
     if (stale) return fail(400, STALE_MESSAGE)
     return fail(400, 'body must be a test payload built by the dashboard')
   }
+  // The browser signs `body` as `t=<unix>,v1=<hex>` (lib/webhookSignature),
+  // with a second `v1=` entry while a previous secret is still in rotation.
+  // The proxy cannot verify it (it has no secret), so it only checks the shape.
+  let signatureCount = 0
+  if (signature !== undefined) {
+    if (typeof signature !== 'string') return fail(400, 'Invalid signature')
+    const parsed = parseSignatureHeader(signature)
+    if (!parsed) return fail(400, 'Invalid signature')
+    signatureCount = parsed.signatures.length
+    // Replay protection (#401): the signature's t= must be fresh as well.
+    const signedAt = parseSignatureTimestamp(signature)
+    if (
+      signedAt === null ||
+      Math.abs(now / 1000 - signedAt) > DEFAULT_SIGNATURE_TOLERANCE_SECONDS
+    ) {
+      return fail(400, STALE_MESSAGE)
+    }
+      parseCanonicalTestPayload(
+        body,
+        format as WebhookFormat,
+        data.payload,
+        { now, maxSkewMs: Infinity }
+      )
+    if (stale) return fail(400, STALE_MESSAGE)
+    return fail(400, 'body must be a test payload built by the dashboard')
+  }
 
   // Replay protection (#401): the signature's t= must be fresh as well.
   if (
@@ -146,12 +194,48 @@ export async function POST(req: NextRequest) {
   ) {
     return fail(400, STALE_MESSAGE)
   }
+  // The browser signs `body` as `t=<unix>,v1=<hex>` (lib/webhookSignature).
+  // The proxy cannot verify it (it has no secret), so it only checks the shape.
+  if (
+    signature !== undefined &&
+    (typeof signature !== 'string' || !parseSignatureHeader(signature))
+  ) {
+    return fail(400, 'Invalid signature')
+  }
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
+  ) {
+    // Distinguish a stale/future payload so the user can check their clock.
+    const stale =
+      typeof body === 'string' &&
+      parseCanonicalTestPayload(body, { now, maxSkewMs: Infinity })
+    if (stale) return fail(400, STALE_MESSAGE)
+    return fail(
+      400,
+      replay
+        ? 'body must be a canonical alert payload built by the dashboard'
+        : 'body must be a test payload built by the dashboard'
+    )
+
+  // Enforce the same URL policy as the form (#620): no credentials in the
+  // URL (Node would turn them into an Authorization header) and no plain
+  // http on mainnet. The network comes from the payload, then the request.
+  const network =
+    (parsedPayload as { network?: unknown }).network ?? data.network
+  const urlCheck = validateWebhookUrl(
+    url,
+    typeof network === 'string' ? network : undefined
+  )
+  if (!urlCheck.valid) {
+    return fail(400, WEBHOOK_URL_MESSAGES[urlCheck.reason])
+  }
 
   let parsedUrl: URL
   try {
     parsedUrl = new URL(url)
   } catch {
-    return fail(400, 'Invalid URL format')
+    return fail(400, WEBHOOK_URL_MESSAGES.invalid_url)
   }
   if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
     return fail(400, 'Only http and https protocols are supported')
@@ -180,8 +264,9 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Only dashboard-built test payloads are forwarded (#261), byte for byte,
-  // with the browser's signature header passed through unchanged.
+  // Only dashboard-built payloads (test deliveries and replays) are forwarded
+  // (#261), byte for byte, with the browser's signature header passed through
+  // unchanged.
   const bodyString = body
   // Only allow-listed custom headers are forwarded (#408); the rest are dropped.
   const headers: Record<string, string> = {
@@ -189,6 +274,7 @@ export async function POST(req: NextRequest) {
     'Content-Type': 'application/json',
   }
   if (typeof signature === 'string') headers[SIGNATURE_HEADER] = signature
+  if (replay) headers['X-Alert-Replay'] = 'true'
 
   try {
     const remainingMs = Math.max(1, TIMEOUT_MS - (Date.now() - startTime))
@@ -209,6 +295,10 @@ export async function POST(req: NextRequest) {
       status: res.status,
       durationMs,
       ...(location ? { redirectTo: location } : {}),
+      bodySnippet: res.bodySnippet,
+      ...(signatureCount > 0 ? { signatureCount } : {}),
+      ...(replay ? { replay: true } : {}),
+      ...(location ? { location } : {}),
     })
   } catch (err) {
     const durationMs = Date.now() - startTime
@@ -221,6 +311,11 @@ export async function POST(req: NextRequest) {
         status: 502,
         durationMs,
         error: describeDeliveryError(err),
+        status: 502,
+        ok: false,
+        durationMs,
+        error: message,
+        ...(replay ? { replay: true } : {}),
       },
       { status: 502 }
     )

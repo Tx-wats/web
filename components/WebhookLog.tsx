@@ -22,6 +22,7 @@ import SortToggle from './SortToggle'
 import { useSortedLog } from '@/hooks/useSortedLog'
 import { useNow } from '@/hooks/useNow'
 import { RULE_META } from '@/lib/ruleMeta'
+import { replayAlert, type ReplayResult } from '@/lib/alertReplay'
 
 type DateRange = 'all' | '24h' | '7d' | '30d' | 'custom'
 
@@ -82,7 +83,7 @@ export function exportCSV(
     a.rule_triggered,
     a.transaction_hash,
     a.function_name ?? 'N/A',
-    a.amount !== undefined ? formatAmount(a.amount) : 'N/A',
+    a.amount !== undefined ? formatAmount(a.amount, a.asset) : 'N/A',
   ])
   const csv = buildCSV(headers, rows)
   const blob = new Blob([csv], { type: 'text/csv' })
@@ -100,7 +101,6 @@ export function exportCSV(
   }, 1000)
 }
 
-export default function WebhookLog({ alerts, network, contractLabel }: WebhookLogProps) {
 export default function WebhookLog({
   alerts,
   network,
@@ -115,6 +115,11 @@ export default function WebhookLog({
     }
   )
   const [selectedAlert, setSelectedAlert] = useState<AlertPayload | null>(null)
+  const [replayState, setReplayState] = useState<
+    | { status: 'idle' }
+    | { status: 'sending' }
+    | { status: 'done'; result: ReplayResult }
+  >({ status: 'idle' })
   const [showTestDeliveries, setShowTestDeliveries] = useState<boolean>(
     () => searchParams?.get('test') === '1'
   )
@@ -150,6 +155,22 @@ export default function WebhookLog({
     return Number.isFinite(p) && p >= 1 ? p - 1 : 0
   })
 
+  const openAlert = (alert: AlertPayload) => {
+    setReplayState({ status: 'idle' })
+    setSelectedAlert(alert)
+  }
+
+  const closeAlert = () => {
+    setSelectedAlert(null)
+    setReplayState({ status: 'idle' })
+  }
+
+  const handleReplay = async (alert: AlertPayload) => {
+    setReplayState({ status: 'sending' })
+    const result = await replayAlert(alert)
+    setReplayState({ status: 'done', result })
+  }
+
   // Debounce search input by 200ms
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -162,14 +183,19 @@ export default function WebhookLog({
     range === 'custom' && customFrom && customTo && customFrom > customTo
   )
 
+  const baseAlerts = useMemo(
+    () => (showTestDeliveries ? alerts : alerts.filter((a) => !a.is_test)),
+    [alerts, showTestDeliveries]
+  )
+
   const ruleCounts = useMemo(() => {
     const counts = new Map<AlertRuleType, number>()
-    for (const a of alerts) {
+    for (const a of baseAlerts) {
       const type = a.rule_triggered as AlertRuleType
       counts.set(type, (counts.get(type) ?? 0) + 1)
     }
     return counts
-  }, [alerts])
+  }, [baseAlerts])
 
   const presentRuleTypes = ruleTypes.filter((type) => ruleCounts.has(type))
 
@@ -198,7 +224,6 @@ export default function WebhookLog({
       }
       return true
     })
-  }, [alerts, selectedFilter, debouncedSearch, range, customFrom, customTo, isInvertedRange, showTestDeliveries])
   }, [
     alerts,
     selectedFilter,
@@ -207,6 +232,7 @@ export default function WebhookLog({
     customFrom,
     customTo,
     isInvertedRange,
+    showTestDeliveries,
     now,
   ])
 
@@ -230,7 +256,6 @@ export default function WebhookLog({
       return
     }
     setPage(0)
-  }, [selectedFilter, debouncedSearch, range, customFrom, customTo, pageSize, sortDirection, showTestDeliveries])
   }, [
     selectedFilter,
     debouncedSearch,
@@ -239,6 +264,8 @@ export default function WebhookLog({
     customTo,
     pageSize,
     sortDirection,
+    showTestDeliveries,
+    now,
   ])
 
   // Mirror filters into URL search params
@@ -246,7 +273,7 @@ export default function WebhookLog({
     if (typeof window === 'undefined') return
     // Start from the live URL so unrelated params, the hash and history.state survive.
     const params = new URLSearchParams(window.location.search)
-    for (const key of ['rule', 'q', 'range', 'from', 'to', 'sort', 'page'])
+    for (const key of ['rule', 'test', 'q', 'range', 'from', 'to', 'sort', 'page'])
       params.delete(key)
     if (selectedFilter) params.set('rule', selectedFilter)
     if (showTestDeliveries) params.set('test', '1')
@@ -264,7 +291,6 @@ export default function WebhookLog({
         : window.location.pathname
       window.history.replaceState(null, '', newUrl)
     }
-  }, [selectedFilter, debouncedSearch, range, customFrom, customTo, sortDirection, currentPage, showTestDeliveries])
     const { pathname, hash } = window.location
     const newUrl = `${qs ? `${pathname}?${qs}` : pathname}${hash}`
     window.history.replaceState(window.history.state, '', newUrl)
@@ -276,6 +302,8 @@ export default function WebhookLog({
     customTo,
     sortDirection,
     currentPage,
+    showTestDeliveries,
+    now,
   ])
 
   if (alerts.length === 0) {
@@ -292,6 +320,7 @@ export default function WebhookLog({
       {/* Filter Controls */}
       <div className="flex flex-wrap gap-2">
         <button
+          aria-pressed={selectedFilter === null}
           onClick={() => setSelectedFilter(null)}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
             selectedFilter === null
@@ -299,11 +328,12 @@ export default function WebhookLog({
               : 'border border-zinc-700 text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          All Rules ({alerts.length})
+          All Rules ({baseAlerts.length})
         </button>
         {presentRuleTypes.map((type) => (
           <button
             key={type}
+            aria-pressed={selectedFilter === type}
             onClick={() => setSelectedFilter(type)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               selectedFilter === type
@@ -416,7 +446,7 @@ export default function WebhookLog({
                   key={`${alert.transaction_hash}-${pageStart + i}`}
                   alert={alert}
                   network={resolveNetwork(alert, network)}
-                  onClick={() => setSelectedAlert(alert)}
+                  onClick={() => openAlert(alert)}
                 />
               ))}
             </div>
@@ -448,7 +478,7 @@ export default function WebhookLog({
                 {pageAlerts.map((alert, i) => (
                   <tr
                     key={i}
-                    onClick={() => setSelectedAlert(alert)}
+                    onClick={() => openAlert(alert)}
                     className="hover:bg-zinc-800/30 transition-colors cursor-pointer"
                   >
                     <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">
@@ -491,8 +521,7 @@ export default function WebhookLog({
                     </td>
                     <td className="py-3 pr-4 text-zinc-400">
                       {alert.amount !== undefined
-                        ? `${formatAmount(alert.amount)} XLM`
-                        ? formatAmount(alert.amount)
+                        ? formatAmount(alert.amount, alert.asset)
                         : 'N/A'}
                     </td>
                     <td className="py-3 text-right">
@@ -500,7 +529,7 @@ export default function WebhookLog({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
-                          setSelectedAlert(alert)
+                          openAlert(alert)
                         }}
                         aria-label={`View alert for tx ${truncateId(alert.transaction_hash)}`}
                         className="rounded px-2.5 py-1 text-xs font-medium text-indigo-400 hover:text-indigo-300 hover:bg-zinc-800/60 transition-colors focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -562,7 +591,7 @@ export default function WebhookLog({
       {/* Alert Detail Drawer */}
       <Modal
         open={selectedAlert !== null}
-        onClose={() => setSelectedAlert(null)}
+        onClose={closeAlert}
         title="Alert Details"
       >
         {selectedAlert && (
@@ -580,7 +609,29 @@ export default function WebhookLog({
               >
                 Open in explorer
               </a>
+              <button
+                type="button"
+                onClick={() => handleReplay(selectedAlert)}
+                disabled={replayState.status === 'sending'}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {replayState.status === 'sending' ? 'Resending…' : 'Resend'}
+              </button>
             </div>
+            {replayState.status === 'done' && (
+              <p
+                role="status"
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  replayState.result.ok
+                    ? 'border-emerald-700/60 bg-emerald-500/10 text-emerald-300'
+                    : 'border-red-700/60 bg-red-500/10 text-red-300'
+                }`}
+              >
+                {replayState.result.ok
+                  ? `Replay delivered (${replayState.result.status}).`
+                  : `Replay failed: ${replayState.result.error}`}
+              </p>
+            )}
             <pre className="overflow-x-auto rounded-lg bg-zinc-900 border border-zinc-800 p-4 text-xs text-zinc-300">
               {JSON.stringify(selectedAlert, null, 2)}
             </pre>

@@ -8,20 +8,18 @@
  * file is opened in Excel, Sheets or similar spreadsheet software.
  */
 
+import { CREDENTIAL_FIELDS, redactCredentialValue } from './importSchema'
+
 const FORMULA_TRIGGERS = ['=', '+', '-', '@', '\t', '\r']
 
 /**
  * Field names that must never be written to a CSV export.
  *
- * Webhook signing secrets and custom webhook header values are credentials;
- * they are excluded from exports so that downloaded files cannot leak them.
+ * The list is shared with the JSON export (see {@link CREDENTIAL_FIELDS}) so
+ * that webhook signing secrets (current and previous) and custom webhook
+ * header values can never leak into a downloaded file.
  */
-const EXCLUDED_FIELDS = [
-  'webhook_secret',
-  'webhookSecret',
-  'webhook_headers',
-  'webhookHeaders',
-]
+const EXCLUDED_FIELDS: readonly string[] = CREDENTIAL_FIELDS
 
 /**
  * Escape a single CSV cell value.
@@ -88,7 +86,14 @@ export function buildCSVFromRecords(
     }
   }
 
-  const rows = records.map((record) => headers.map((header) => record[header]))
+  const rows = records.map((record) =>
+    headers.map((header) => {
+      const value = record[header]
+      return EXCLUDED_FIELDS.includes(header)
+        ? redactCredentialValue(header, value)
+        : value
+    })
+  )
 
   return buildCSV(headers, rows, delimiter)
 }
