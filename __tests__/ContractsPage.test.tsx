@@ -194,4 +194,62 @@ describe('ContractsPage', () => {
       })
     })
   })
+
+  describe('filter and sort accessibility', () => {
+    it('sets aria-pressed on network and status filter buttons and labels the sort select', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(2))
+      render(<ContractsPage />)
+
+      const allNetworksBtn = screen.getByRole('button', { name: /^All$/i })
+      const testnetBtn = screen.getByRole('button', { name: /^Testnet$/i })
+      expect(allNetworksBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(testnetBtn).toHaveAttribute('aria-pressed', 'false')
+
+      const sortSelect = screen.getByRole('combobox', {
+        name: /sort contracts/i,
+      })
+      expect(sortSelect).toBeInTheDocument()
+  describe('selection in flat and grouped views', () => {
+    it('selects and deselects the current page in flat view', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(15))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^select$/i }))
+      const selectPageBtn = screen.getByRole('button', { name: /select page/i })
+      fireEvent.click(selectPageBtn)
+
+      expect(screen.getByText('12 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /deselect page/i })
+      ).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /deselect page/i }))
+      expect(screen.getByText('0 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /select page/i })
+      ).toBeInTheDocument()
+    })
+
+    it('selects and deselects all visible contracts in grouped view', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(15))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: /grouped/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^select$/i }))
+
+      const selectAllBtn = screen.getByRole('button', { name: /select all/i })
+      fireEvent.click(selectAllBtn)
+
+      expect(screen.getByText('15 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /deselect all/i })
+      ).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /deselect all/i }))
+      expect(screen.getByText('0 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /select all/i })
+      ).toBeInTheDocument()
+    })
+  })
 })

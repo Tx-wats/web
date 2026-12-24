@@ -14,34 +14,17 @@ import {
 } from '@/types'
 
 export interface WebhookEntry {
-import { truncateId, explorerTxUrl } from '@/lib/stellar'
-import { formatDateTime } from '@/lib/format'
-import { explorerContractUrl } from '@/lib/explorer'
-import Modal from '@/components/Modal'
-import { AlertPayload, Network } from '@/types'
-
-export interface WebhookEntry {
-  id: string;
-  timestamp: string;
-  event: string;
-  contractAddress?: string;
-  status: 'success' | 'failed' | 'pending';
-  amount?: string;
-  asset?: string;
-  txHash?: string;
-  payload?: Record<string, unknown>;
-  isTest?: boolean;
   id: string
   timestamp: string
   event: string
   contractAddress?: string
   /** Delivery outcome. Absent when the source does not report one. */
   status?: DeliveryStatus
-  status: 'success' | 'failed' | 'pending'
   amount?: string
   asset?: string
   txHash?: string
   payload?: Record<string, unknown>
+  isTest?: boolean
 }
 
 export interface WebhookLogCardProps {
@@ -52,7 +35,6 @@ export interface WebhookLogCardProps {
 }
 
 const STATUS_STYLES: Record<DeliveryStatus, string> = {
-const STATUS_STYLES: Record<WebhookEntry['status'], string> = {
   success:
     'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
   failed: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
@@ -71,7 +53,7 @@ function normalizeEntry(props: WebhookLogCardProps): WebhookEntry {
       contractAddress: a.contract_id,
       status: parseDeliveryStatus(a.delivery_status),
       amount: a.amount !== undefined ? String(a.amount) : undefined,
-      asset: 'XLM',
+      asset: a.asset,
       txHash: a.transaction_hash,
       payload: a as unknown as Record<string, unknown>,
       isTest: a.is_test === true,
@@ -95,16 +77,13 @@ export function WebhookLogCard({
   const [isOpen, setIsOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const data = normalizeEntry({ alert, entry });
-  const payload = data.payload ?? data;
-  const json = JSON.stringify(payload, null, 2);
-  const isTest =
-    data.isTest === true ||
-    alert?.is_test === true ||
-    (data.payload as Record<string, unknown> | undefined)?.is_test === true;
   const data = normalizeEntry({ alert, entry })
   const payload = data.payload ?? data
   const json = JSON.stringify(payload, null, 2)
+  const isTest =
+    data.isTest === true ||
+    alert?.is_test === true ||
+    (data.payload as Record<string, unknown> | undefined)?.is_test === true
 
   const open = useCallback(() => setIsOpen(true), [])
   const close = useCallback(() => setIsOpen(false), [])
@@ -142,7 +121,6 @@ export function WebhookLogCard({
     txHref ??
     (data.contractAddress
       ? explorerContractUrl(network, data.contractAddress)
-      : null)
       : null) ??
     undefined
 
@@ -178,8 +156,6 @@ export function WebhookLogCard({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span aria-label="Time" title={formatDateTime(data.timestamp)}>
-            {formatDateTime(data.timestamp)}
           <span
             aria-label="Time"
             title={formatDateTime(new Date(data.timestamp).getTime())}
@@ -225,16 +201,6 @@ export function WebhookLogCard({
                 {truncateId(data.txHash)}
               </span>
             )}
-            <a
-              href={explorerTxUrl(network, data.txHash) ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="font-mono text-primary hover:underline break-all"
-              aria-label={`View transaction ${data.txHash} on Stellar Explorer`}
-            >
-              {truncateId(data.txHash)}
-            </a>
           </div>
         )}
       </article>
