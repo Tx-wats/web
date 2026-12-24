@@ -23,6 +23,27 @@ describe('apiFetch', () => {
     vi.clearAllMocks()
   })
 
+  it('fails fast with a clear error when NEXT_PUBLIC_API_URL is not configured', async () => {
+    const original = process.env.NEXT_PUBLIC_API_URL
+    delete process.env.NEXT_PUBLIC_API_URL
+    vi.resetModules()
+    try {
+      const mod = await import('@/lib/api')
+      expect(mod.isApiConfigured()).toBe(false)
+      await expect(mod.apiFetch('/test')).rejects.toThrow(
+        /NEXT_PUBLIC_API_URL/
+      )
+      expect(global.fetch).not.toHaveBeenCalled()
+    } finally {
+      if (original === undefined) {
+        delete process.env.NEXT_PUBLIC_API_URL
+      } else {
+        process.env.NEXT_PUBLIC_API_URL = original
+      }
+      vi.resetModules()
+    }
+  })
+
   it('fetches successfully and merges headers', async () => {
     const mockData = { id: 1 }
     ;(global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -237,6 +258,7 @@ describe('buildTestWebhookPayload', () => {
     expect(payload.rule_triggered).toBe('AdminFunctionCalled')
     expect(payload.function_name).toBe('set_admin')
   })
+})
 
   it('carries the threshold as amount for LargeTransfer', () => {
     const payload = buildTestWebhookPayload({

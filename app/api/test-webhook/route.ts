@@ -118,16 +118,25 @@ export async function POST(req: NextRequest) {
   // against the alert they summarise (#409).
   const format = data.format ?? 'json'
   if (!isWebhookFormat(format)) return fail(400, 'Unsupported webhook format')
+
   if (
     typeof body !== 'string' ||
     !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
   // Signature computed in the browser over `body` (lib/webhookSignature).
+  // The proxy cannot verify it (it has no secret), so it checks the shape
+  // and freshness of the timestamp.
   let signedAt: number | null = null
   if (signature !== undefined) {
     if (typeof signature !== 'string') return fail(400, 'Invalid signature')
+    if (!SIGNATURE_FORMAT.test(signature) || !parseSignatureHeader(signature))
+      return fail(400, 'Invalid signature')
     signedAt = parseSignatureTimestamp(signature)
     if (signedAt === null) return fail(400, 'Invalid signature')
   }
+
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
   const parsedPayload =
     typeof body === 'string'
       ? parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
@@ -177,6 +186,7 @@ export async function POST(req: NextRequest) {
     if (stale) return fail(400, STALE_MESSAGE)
     return fail(400, 'body must be a test payload built by the dashboard')
   }
+
   // Replay protection (#401): the signature's t= must be fresh as well.
   if (
     signedAt !== null &&
@@ -281,34 +291,26 @@ export async function POST(req: NextRequest) {
     const isRedirect = res.status >= 300 && res.status < 400
     const location = isRedirect ? redirectTarget(res.location, parsedUrl) : null
     return NextResponse.json({
+      ok: res.ok,
       status: res.status,
-      ok: res.status >= 200 && res.status < 300,
       durationMs,
+      ...(location ? { redirectTo: location } : {}),
       bodySnippet: res.bodySnippet,
       ...(signatureCount > 0 ? { signatureCount } : {}),
       ...(replay ? { replay: true } : {}),
       ...(location ? { location } : {}),
     })
-  } catch (error) {
+  } catch (err) {
     const durationMs = Date.now() - startTime
-    if (error instanceof BlockedAddressError) {
-      return fail(403, 'Private and loopback target URLs are blocked')
+    if ((err as { name?: string })?.name === 'TimeoutError') {
+      return timedOut(durationMs)
     }
-    const err = error as { name?: string; message?: string } | undefined
-    if (err?.name === 'TimeoutError') return timedOut(durationMs)
-    // Never echo the raw error: Node messages carry resolved addresses and
-    // TLS internals (#402). Details go to the server log only, and never the
-    // request body or signature.
-    const { message, code } = describeDeliveryError(error)
-    console.warn('[test-webhook] delivery failed', {
-      host: parsedUrl.hostname,
-      code,
-      name: err?.name,
-      detail: err?.message,
-      durationMs,
-    })
     return NextResponse.json(
       {
+        ok: false,
+        status: 502,
+        durationMs,
+        error: describeDeliveryError(err),
         status: 502,
         ok: false,
         durationMs,
