@@ -106,6 +106,71 @@ function describeAlert(alert: AlertPayload): string {
   return parts.join(' · ')
 }
 
+/** Slack mrkdwn control characters that must be escaped in user-supplied text. */
+export function escapeSlackText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** Discord rejects messages longer than this. */
+export const DISCORD_MAX_MESSAGE_LENGTH = 2000
+/** Slack rejects messages longer than this. */
+export const SLACK_MAX_MESSAGE_LENGTH = 4000
+
+export function truncateMessage(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text
+  if (maxLength <= 1) return text.slice(0, Math.max(0, maxLength))
+  return `${text.slice(0, maxLength - 1)}…`
+}
+
+export interface SlackMessagePayload {
+  text: string
+}
+
+export interface DiscordMessagePayload {
+  content: string
+  allowed_mentions: { parse: [] }
+}
+
+/**
+ * Build a Slack message for an alert. All interpolated text is escaped so a
+ * hostile label cannot trigger mentions (`<!channel>`, `@everyone`) or inject
+ * disguised links.
+ */
+export function summarizeAlertForSlack(
+  alert: AlertPayload,
+  contractLabel: string,
+  network?: string
+): SlackMessagePayload {
+  const isMainnet = !network || network === 'mainnet'
+  const networkPrefix = isMainnet ? '' : `[${escapeSlackText(network)}] `
+  const text = `${networkPrefix}${escapeSlackText(contractLabel)}: ${escapeSlackText(
+    describeAlert(alert)
+  )}`
+  return { text: truncateMessage(text, SLACK_MAX_MESSAGE_LENGTH) }
+}
+
+/**
+ * Build a Discord message for an alert. `allowed_mentions.parse` is emptied so
+ * no mention syntax in the content can ping anyone, and the content is capped
+ * at Discord's 2,000 character limit.
+ */
+export function summarizeAlertForDiscord(
+  alert: AlertPayload,
+  contractLabel: string,
+  network?: string
+): DiscordMessagePayload {
+  const isMainnet = !network || network === 'mainnet'
+  const networkPrefix = isMainnet ? '' : `[${network}] `
+  const content = `${networkPrefix}${contractLabel}: ${describeAlert(alert)}`
+  return {
+    content: truncateMessage(content, DISCORD_MAX_MESSAGE_LENGTH),
+    allowed_mentions: { parse: [] },
+  }
+}
+
 function showNotification(
   alerts: AlertPayload[],
   contractLabel: string,

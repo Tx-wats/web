@@ -1,4 +1,3 @@
-import { AlertRule } from '@/types'
 import { getRuleMeta } from '@/lib/ruleMeta'
 import { AlertRule, largeTransferAssetLabel } from '@/types'
 
@@ -135,6 +134,43 @@ export function formatRuleSummary(rule: AlertRule): string {
 /** Rule label plus summary (e.g. "Large Transfer > 10,000 XLM") for unique accessible names. */
 export function formatRuleAccessibleName(rule: AlertRule): string {
   return `${getRuleMeta(rule.type).label} ${formatRuleSummary(rule)}`.trim()
+}
+
+/**
+ * Smallest increment representable at XLM precision (1 stroop = 1e-7 XLM).
+ */
+export const XLM_STROOP = 1e-7
+
+/**
+ * Smallest and largest thresholds (in XLM) accepted for a LargeTransfer rule.
+ */
+export const MIN_LARGE_TRANSFER_THRESHOLD_XLM = XLM_STROOP
+export const MAX_LARGE_TRANSFER_THRESHOLD_XLM = 1_000_000_000_000
+
+/**
+ * Returns the smallest amount strictly greater than `threshold` that is still
+ * representable at the rule's precision (7 decimals / stroop precision).
+ *
+ * tx-watch-core fires LargeTransfer only when amount > threshold_xlm, so test
+ * payloads must exceed the threshold rather than equal it.
+ */
+export function nextAmountAboveThreshold(threshold: number): number {
+  if (!Number.isFinite(threshold)) {
+    throw new RangeError('threshold must be a finite number')
+  }
+  // Round the threshold to stroop precision first so the increment is exact
+  // even when the caller passes a value with floating-point noise.
+  const rounded = Math.round(threshold * 1e7) / 1e7
+  return Math.round((rounded + XLM_STROOP) * 1e7) / 1e7
+}
+
+/**
+ * Builds the amount to send in a LargeTransfer test payload: strictly above
+ * the rule's threshold, respecting stroop precision.
+ */
+export function largeTransferTestAmount(threshold: number): number {
+  return nextAmountAboveThreshold(threshold)
+}
 /**
  * Formats a transfer amount for display (e.g. "1,234.5 XLM" or "1,234.5").
  *
@@ -157,4 +193,27 @@ export function formatAmount(
   }
 
   return `${value.toLocaleString(undefined, { maximumFractionDigits: 7 })}${suffix}`
+}
+
+/**
+ * Validates a LargeTransfer test payload amount against the rule threshold.
+ *
+ * The proxy must accept the slightly-above amount produced by
+ * largeTransferTestAmount(), while still rejecting amounts that are equal to
+ * or below the threshold (which would never trigger the rule in the core).
+ */
+export function isValidLargeTransferTestAmount(
+  amount: number,
+  threshold: number
+): boolean {
+  if (!Number.isFinite(amount) || !Number.isFinite(threshold)) {
+    return false
+  }
+  if (amount <= 0) {
+    return false
+  }
+  // Compare at stroop precision to avoid floating-point drift.
+  const amountStroops = Math.round(amount * 1e7)
+  const thresholdStroops = Math.round(threshold * 1e7)
+  return amountStroops > thresholdStroops
 }
