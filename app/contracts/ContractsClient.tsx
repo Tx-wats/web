@@ -36,6 +36,7 @@ import {
 import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import ContractsSkeleton from '@/components/ContractsSkeleton'
+import Modal from '@/components/Modal'
 import { useToast } from '@/components/ToastProvider'
 
 type NetworkFilter = 'all' | Network
@@ -344,9 +345,11 @@ export default function ContractsClient() {
       .length
   }, [selectedIds])
 
-  const allPaginatedSelected =
-    paginated.length > 0 &&
-    paginated.every((contract) => selectedIds.includes(contract.id))
+  const visibleContracts = viewMode === 'grouped' ? filtered : paginated
+
+  const allVisibleSelected =
+    visibleContracts.length > 0 &&
+    visibleContracts.every((contract) => selectedIds.includes(contract.id))
 
   const toggleSelectionMode = () => {
     setSelectionMode((prev) => {
@@ -361,14 +364,14 @@ export default function ContractsClient() {
     )
   }
 
-  const toggleSelectPage = () => {
-    if (allPaginatedSelected) {
-      const paginatedIds = new Set(paginated.map((c) => c.id))
-      setSelectedIds((prev) => prev.filter((id) => !paginatedIds.has(id)))
+  const toggleSelectVisible = () => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(visibleContracts.map((c) => c.id))
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)))
     } else {
       setSelectedIds((prev) => {
         const next = new Set(prev)
-        for (const contract of paginated) next.add(contract.id)
+        for (const contract of visibleContracts) next.add(contract.id)
         return Array.from(next)
       })
     }
@@ -804,6 +807,7 @@ export default function ContractsClient() {
               <button
                 key={filter.value}
                 type="button"
+                aria-pressed={networkFilter === filter.value}
                 onClick={() => setNetworkFilter(filter.value)}
                 className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
                   networkFilter === filter.value
@@ -815,20 +819,6 @@ export default function ContractsClient() {
               </button>
             ))}
 
-            {contractFilter && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-400 border border-indigo-500/30">
-                Filter:{' '}
-                {CONTRACT_FILTER_LABELS[contractFilter] ?? contractFilter}
-                <button
-                  type="button"
-                  onClick={() => setContractFilter(null)}
-                  className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-indigo-500/30 hover:text-indigo-200"
-                  aria-label="Remove filter"
-                >
-                  ×
-                </button>
-              </span>
-            )}
           </div>
 
           {/* Status filter toggle */}
@@ -841,6 +831,7 @@ export default function ContractsClient() {
               <button
                 key={s.value}
                 type="button"
+                aria-pressed={statusFilter === s.value}
                 onClick={() => setStatusFilter(s.value)}
                 className={`px-2.5 py-1 rounded transition-colors ${
                   statusFilter === s.value
@@ -872,6 +863,7 @@ export default function ContractsClient() {
           {hasAnyContracts && (
             <div className="relative">
               <select
+                aria-label="Sort contracts"
                 value={sortBy}
                 onChange={(e) => {
                   const next = e.target.value as SortOption
@@ -992,10 +984,16 @@ export default function ContractsClient() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={toggleSelectPage}
+                onClick={toggleSelectVisible}
                 className="text-sm font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
               >
-                {allPaginatedSelected ? 'Deselect page' : 'Select page'}
+                {viewMode === 'grouped'
+                  ? allVisibleSelected
+                    ? 'Deselect all'
+                    : 'Select all'
+                  : allVisibleSelected
+                    ? 'Deselect page'
+                    : 'Select page'}
               </button>
               <span className="text-sm text-zinc-400">
                 {selectedIds.length} selected
@@ -1031,7 +1029,7 @@ export default function ContractsClient() {
               </button>
             </div>
           </div>
-          {allPaginatedSelected &&
+          {allVisibleSelected &&
             selectedIds.length < filtered.length &&
             viewMode === 'flat' && (
               <div className="text-sm text-zinc-300 bg-indigo-500/10 border border-indigo-500/20 px-3 py-2 rounded flex items-center justify-center">
@@ -1071,7 +1069,8 @@ export default function ContractsClient() {
             networkFilter !== 'all' ||
             statusFilter !== 'all' ||
             selectedRuleTypes.length > 0 ||
-            search ? (
+            search ||
+            contractFilter !== null ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1079,6 +1078,7 @@ export default function ContractsClient() {
                   setStatusFilter('all')
                   setSelectedRuleTypes([])
                   setSearch('')
+                  setContractFilter(null)
                 }}
                 className="inline-flex items-center justify-center rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700"
               >
@@ -1196,9 +1196,47 @@ export default function ContractsClient() {
                 Delete
               </button>
             </div>
+      <Modal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title="Delete contracts"
+        destructive
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-400">
+            Delete {selectedContracts.length} contract
+            {selectedContracts.length === 1 ? '' : 's'} and{' '}
+            {selectedAlertCount} alert
+            {selectedAlertCount === 1 ? '' : 's'}? This cannot be undone.
+          </p>
+          <div className="max-h-32 overflow-y-auto bg-zinc-950 border border-zinc-800 rounded p-2">
+            <ul className="text-xs text-zinc-400 list-disc pl-4 space-y-1">
+              {selectedContracts.map((c) => (
+                <li key={c.id}>
+                  {c.label}{' '}
+                  <span className="text-zinc-600">({c.network})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500"
+            >
+              Delete
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(false)}
+              className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-700"
+            >
+              Cancel
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   )
 }

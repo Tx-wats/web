@@ -1,6 +1,6 @@
 import type { AlertPayload } from '@/types'
 import { NOTIFICATIONS_KEY } from '@/lib/storageKeys'
-import { getRuleMeta } from '@/lib/rules'
+import { getRuleMeta } from '@/lib/ruleMeta'
 import { formatAmount } from '@/lib/format'
 
 export const NOTIFY_THROTTLE_MS = 10000
@@ -98,7 +98,7 @@ function ruleLabel(ruleType: string): string {
 function describeAlert(alert: AlertPayload): string {
   const parts: string[] = [ruleLabel(alert.rule_triggered)]
   if (alert.amount !== undefined && alert.amount !== null) {
-    parts.push(formatAmount(alert.amount))
+    parts.push(formatAmount(alert.amount, alert.asset))
   }
   if (alert.function_name) {
     parts.push(alert.function_name)

@@ -705,6 +705,13 @@ components:
         An alert delivered for a watched contract, mirroring the client's
         `AlertPayload`. `timestamp` is epoch milliseconds and `horizon_link`
         points at the network's Horizon instance.
+
+        The same shape is used for simulated (test) webhook deliveries, which
+        carry `is_test: true`. Test payloads are built by
+        `buildTestWebhookPayload` and validated by `parseCanonicalTestPayload`;
+        the latter rejects any body without a supported `network`, so `network`
+        is always present on test deliveries. There is no `event_type` field:
+        the payload is identified as a test delivery by `is_test` alone.
       required:
         - label
         - contract_id
@@ -719,8 +726,7 @@ components:
         contract_id:
           type: string
         network:
-          type: string
-          description: The network the alert occurred on.
+          $ref: '#/components/schemas/Network'
         rule_triggered:
           $ref: '#/components/schemas/AlertRuleType'
         transaction_hash:
@@ -731,7 +737,23 @@ components:
           description: Present for `FunctionCalled` / `AdminFunctionCalled` alerts.
         amount:
           type: number
-          description: Present for `LargeTransfer` alerts (XLM transferred).
+          description: |
+            Present for `LargeTransfer` alerts. The unit is given by `asset`
+            (default `XLM`).
+        asset:
+          type: string
+          description: |
+            Optional asset label for the `amount` of a `LargeTransfer` alert,
+            e.g. `XLM` or `USDC`. Absent (or `native`) means the network's
+            native asset, `XLM`. Used by `summarizeAlert` when rendering Slack
+            and Discord messages, and carried on test payloads so a test
+            delivery for a token rule shows the right asset instead of always
+            printing `XLM`.
+          default: XLM
+          description: Present for `LargeTransfer` alerts (amount transferred).
+        asset:
+          type: string
+          description: Optional asset code (e.g. `XLM`, `USDC`) or token contract ID; omitted when unknown.
         timestamp:
           type: integer
           format: int64

@@ -1,6 +1,6 @@
 import { formatRuleSummary, formatDate } from '@/lib/format'
 import { AlertRule, WatchedContract } from '@/types'
-import { saveContract, getAlerts, seedMockAlerts } from '@/lib/storage'
+import { saveContract, getContract, getAlerts, seedMockAlerts } from '@/lib/storage'
 
 describe('formatRuleSummary', () => {
   it('formats LargeTransfer rule with threshold', () => {
@@ -411,5 +411,49 @@ describe('ContractDetail alert history lookup regression (#26)', () => {
     expect(alertsByContractId[0].id).toBeDefined()
     expect(alertsByContractId[0].rule).toBeDefined()
     expect(alertsByContractId[0].created_at).toBeDefined()
+  })
+})
+
+describe('ContractDetail concurrent edit preservation (#635)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('preserves changes made elsewhere between load and save when toggling a rule', () => {
+    const initial: WatchedContract = {
+      id: 'contract-635',
+      label: 'Original Label',
+      contract_id: 'CDSO4GGZH7KBUQYKOIQDCMCFSRYEPOVDUX7Z4IB5TWNTLT2GDRKDQOYR',
+      network: 'testnet',
+      rules: [{ type: 'AnyTransaction', enabled: true }],
+      webhook_url: 'https://example.com/old-webhook',
+      created_at: 1000,
+      updated_at: 1000,
+    }
+    saveContract(initial)
+
+    // Page loads the contract
+    const loaded = getContract(initial.id)!
+    expect(loaded.label).toBe('Original Label')
+
+    // Another tab updates label and webhook_url in storage
+    saveContract({
+      ...loaded,
+      label: 'Updated Elsewhere',
+      webhook_url: 'https://example.com/new-webhook',
+      updated_at: 2000,
+    })
+
+    // Before saving a rule toggle, read latest from storage and only update rules
+    const latest = getContract(initial.id) ?? loaded
+    const toggledRules = latest.rules.map((r, i) =>
+      i === 0 ? { ...r, enabled: false } : r
+    )
+    saveContract({ ...latest, rules: toggledRules, updated_at: 3000 })
+
+    const final = getContract(initial.id)!
+    expect(final.label).toBe('Updated Elsewhere')
+    expect(final.webhook_url).toBe('https://example.com/new-webhook')
+    expect(final.rules[0].enabled).toBe(false)
   })
 })
