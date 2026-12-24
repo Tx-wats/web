@@ -485,7 +485,8 @@ export default function NewContractPage() {
     if (!result.localSaved) {
       setSaving(false)
       showToast(
-        'Could not save contract: browser storage is full or conflict occurred.',
+        result.error ||
+          'Could not save contract: browser storage is full or conflict occurred.',
         'error'
       )
       return

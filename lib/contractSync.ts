@@ -526,7 +526,16 @@ export async function syncSaveContract(
   contract: WatchedContract,
   isNew: boolean
 ): Promise<SyncResult> {
-  const localSaved = saveContract(contract)
+  let localSaved: boolean
+  try {
+    localSaved = saveContract(contract)
+  } catch (err) {
+    return {
+      ok: false,
+      localSaved: false,
+      error: err instanceof Error ? err.message : 'Could not save contract',
+    }
+  }
   if (!localSaved) {
     return { ok: false, localSaved: false, error: 'Storage full' }
   }

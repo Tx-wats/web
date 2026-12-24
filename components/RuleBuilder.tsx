@@ -73,8 +73,10 @@ function parseFunctionNames(raw: string): string[] {
  */
 function ruleKey(rule: AlertRule): string {
   switch (rule.type) {
-    case 'LargeTransfer':
-      return `${rule.type}:${rule.threshold_xlm}:${rule.asset?.trim() ?? 'XLM'}`
+    case 'LargeTransfer': {
+      const asset = (rule.asset?.trim() || 'XLM').toUpperCase()
+      return `${rule.type}:${rule.threshold_xlm}:${asset}:${rule.decimals ?? ''}`
+    }
     case 'FunctionCalled':
       return `${rule.type}:${rule.function_name.trim()}`
     case 'AdminFunctionCalled':
@@ -286,6 +288,7 @@ export default function RuleBuilder({
         functionNamesInputRef.current?.focus()
       return
     }
+    const isEditing = editingIndex !== null
     const overlap = findOverlappingRule(built, rules, editingIndex)
     if (editingIndex !== null) {
       if (isDuplicate(built, rules, editingIndex)) {
@@ -320,8 +323,9 @@ export default function RuleBuilder({
     resetDraft()
     // Non-blocking: the rule is saved, but tell the user it overlaps another (#446)
     if (overlap) {
+      const verb = isEditing ? 'Updated' : 'Added'
       setWarning(
-        `Added, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
+        `${verb}, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
       )
     }
   }
@@ -353,6 +357,16 @@ export default function RuleBuilder({
     const updated = [...rules, ...toAdd]
     onChange(updated)
     onRulesChanged?.(updated, 'add')
+    let overlap: AlertRule | undefined
+    for (let i = 0; i < toAdd.length; i++) {
+      overlap = findOverlappingRule(toAdd[i], [...rules, ...toAdd.slice(0, i)])
+      if (overlap) break
+    }
+    if (overlap) {
+      setWarning(
+        `Added, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
+      )
+    }
   }
 
   function startEdit(index: number) {
