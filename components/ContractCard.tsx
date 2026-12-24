@@ -9,6 +9,7 @@ import {
 } from '@/lib/contractSync'
 import { truncateId } from '@/lib/stellar'
 import { formatDate, formatRelativeTime } from '@/lib/format'
+import { useNow } from '@/hooks/useNow'
 import { useNow } from '@/lib/useNow'
 import { isValidTimestamp } from '@/lib/timestamp'
 import { getUnreadCount } from '@/lib/alertReadState'
