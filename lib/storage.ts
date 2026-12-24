@@ -22,16 +22,46 @@ import {
   TXWATCH_KEYS,
 } from './storageKeys'
 
-const CURRENT_STORAGE_VERSION = 2
+const CURRENT_STORAGE_VERSION = 3
 const STORAGE_EVENT = 'txwatch:storage'
 const STORAGE_ERROR_EVENT = 'txwatch:storage-error'
 const CORRUPT_KEY_PREFIX = 'txwatch_corrupt_'
 
 const SUPPORTED_NETWORKS: readonly Network[] = ['mainnet', 'testnet', 'futurenet']
 
+// Accessing `localStorage` itself (not just getItem/setItem) throws a
+// SecurityError in browsers where storage access is blocked - e.g. Safari
+// with "Block all cookies", some locked-down privacy modes, or storage
+// accessed from a sandboxed iframe. Without this try/catch, every call site
+// using `getStorage()` would crash the app instead of degrading to
+// in-memory-only behavior.
 function getStorage(): Storage | undefined {
-  if (typeof window !== 'undefined') return window.localStorage
-  return (globalThis as unknown as { localStorage?: Storage }).localStorage
+  try {
+    if (typeof window !== 'undefined') return window.localStorage
+    return (globalThis as unknown as { localStorage?: Storage }).localStorage
+  } catch {
+    return undefined
+  }
+}
+
+// Pages (e.g. ContractsClient) read storage from their own `useEffect` on
+// mount. That effect is not guaranteed to run after `StorageBootstrap`'s
+// effect in all component-tree shapes, so a page could read pre-migration
+// data on first load. To make this safe regardless of effect ordering, any
+// module can register a migration runner here and every read/write path
+// (`load`/`save`) ensures it has run - at most once - before touching
+// storage.
+let migrationRunner: (() => void) | null = null
+let migrationsEnsured = false
+
+export function registerMigrationRunner(fn: () => void): void {
+  migrationRunner = fn
+}
+
+function ensureMigrationsRun(): void {
+  if (migrationsEnsured) return
+  migrationsEnsured = true
+  migrationRunner?.()
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,6 +157,7 @@ function quarantineRawValue(
 }
 
 function load<T>(key: string): T[] {
+  ensureMigrationsRun()
   const storage = getStorage()
   if (!storage) return []
   const raw = storage.getItem(key)
@@ -432,6 +463,7 @@ function save<T>(key: string, data: T[]): boolean {
 }
 
 function saveInternal<T>(key: string, data: T[]): boolean {
+  ensureMigrationsRun()
   const storage = getStorage()
   if (!storage) return false
 
@@ -787,15 +819,19 @@ export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
   const targets = keys.filter((key) => TXWATCH_KEYS.includes(key))
   invalidateStorageSize()
   const stores: Storage[] = []
-  if (typeof window !== 'undefined') {
-    stores.push(window.localStorage, window.sessionStorage)
-  } else {
-    const g = globalThis as unknown as {
-      localStorage?: Storage
-      sessionStorage?: Storage
+  try {
+    if (typeof window !== 'undefined') {
+      stores.push(window.localStorage, window.sessionStorage)
+    } else {
+      const g = globalThis as unknown as {
+        localStorage?: Storage
+        sessionStorage?: Storage
+      }
+      if (g.localStorage) stores.push(g.localStorage)
+      if (g.sessionStorage) stores.push(g.sessionStorage)
     }
-    if (g.localStorage) stores.push(g.localStorage)
-    if (g.sessionStorage) stores.push(g.sessionStorage)
+  } catch {
+    // Storage access blocked (e.g. SecurityError) - nothing to clear.
   }
   for (const storage of stores) {
     for (const key of targets) {
@@ -869,6 +905,20 @@ export function addAlert(
     const sameContract = existing.filter(
       (a) => `${a.contract_id}::${a.network ?? ''}` === key
     )
+    const newest = sameContract
+      .slice()
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, cap - 1)
+    const nextAlerts = [...others, ...newest, normalizedAlert]
+    save(ALERTS_KEY, nextAlerts)
+    // This per-contract cap trims `sameContract` down to `newest`, which is
+    // a prune just like trimAlertsToRetention/pruneOldAlerts - subscribers
+    // to the alerts-pruned event (e.g. UI showing "N alerts pruned") must
+    // be notified here too, not just via the generic storage-change event.
+    const prune = computePruneResult(sameContract, newest)
+    if (prune.prunedCount > 0) notifyAlertsPruned(prune)
+  } else {
+    save(ALERTS_KEY, [...existing, normalizedAlert])
 
     // Only trim the overflowing contract group instead of rebuilding counts
     // over every alert on each call.
