@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-export type ToastType = 'success' | 'error'
+export type ToastType = 'success' | 'error' | 'warning'
 
 export interface ToastOptions {
   duration?: number
@@ -91,14 +91,20 @@ export default function Toast({
   }, [isVisible])
 
   if (!isVisible) return null
-=======
 
   const bgColor =
     type === 'success'
       ? 'bg-emerald-500/10 border-emerald-500/20'
-      : 'bg-red-500/10 border-red-500/20'
-  const textColor = type === 'success' ? 'text-emerald-400' : 'text-red-400'
-  const icon = type === 'success' ? '✓' : '✕'
+      : type === 'warning'
+        ? 'bg-amber-500/10 border-amber-500/20'
+        : 'bg-red-500/10 border-red-500/20'
+  const textColor =
+    type === 'success'
+      ? 'text-emerald-400'
+      : type === 'warning'
+        ? 'text-amber-400'
+        : 'text-red-400'
+  const icon = type === 'success' ? '✓' : type === 'warning' ? '!' : '✕'
 
   function dismiss() {
     setIsVisible(false)

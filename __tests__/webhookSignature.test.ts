@@ -1,10 +1,12 @@
 import { createHmac } from 'node:crypto'
 import {
   DEFAULT_SIGNATURE_TOLERANCE_SECONDS,
+  activePreviousSecret,
   finishWebhookSecretRotation,
   generateWebhookSecret,
   parseSignatureTimestamp,
   parseSignatureHeader,
+  rotateWebhookSecret,
   signWebhookPayload,
   verifyWebhookSignature,
 } from '../lib/webhookSignature'
@@ -150,6 +152,32 @@ describe('dual-secret signing during the rotation grace window', () => {
       previousSecret: PREVIOUS,
     })
     expect(header.match(/v1=/g)).toHaveLength(1)
+  })
+
+  it('activePreviousSecret honours the expiry written by rotateWebhookSecret', () => {
+    const rotated = rotateWebhookSecret(SECRET, { now: T })
+    expect(rotated.previousSecret).toBe(SECRET)
+    expect(rotated.previousSecretExpiresAt).toBe(
+      (T + 24 * 60 * 60) * 1000
+    )
+
+    const justBefore = rotated.previousSecretExpiresAt! - 1
+    const justAfter = rotated.previousSecretExpiresAt! + 1
+
+    expect(
+      activePreviousSecret(
+        rotated.previousSecret,
+        rotated.previousSecretExpiresAt,
+        justBefore
+      )
+    ).toBe(SECRET)
+    expect(
+      activePreviousSecret(
+        rotated.previousSecret,
+        rotated.previousSecretExpiresAt,
+        justAfter
+      )
+    ).toBeUndefined()
   })
 
   it('finish rotation clears the previous secret so only the current one signs', async () => {

@@ -1,7 +1,8 @@
 import type { AlertPayload } from '@/types'
 import { NOTIFICATIONS_KEY } from '@/lib/storageKeys'
-import { getRuleMeta } from '@/lib/rules'
+import { getRuleMeta } from '@/lib/ruleMeta'
 import { formatAmount } from '@/lib/format'
+import { onTxWatchReset } from '@/lib/storage'
 
 export const NOTIFY_THROTTLE_MS = 10000
 
@@ -25,6 +26,16 @@ interface ContractNotificationState {
 
 const notificationStateByContract = new Map<string, ContractNotificationState>()
 let navigateToContract: ((path: string) => void) | null = null
+
+// Drop queued/throttled per-contract notification state on a full reset
+// (#368) so a stale timer or queued alert for a now-deleted contract can't
+// fire a notification after "Reset app data".
+onTxWatchReset(() => {
+  for (const state of notificationStateByContract.values()) {
+    if (state.timer) clearTimeout(state.timer)
+  }
+  notificationStateByContract.clear()
+})
 
 export function registerNotificationNavigation(
   navigate: (path: string) => void
@@ -98,12 +109,77 @@ function ruleLabel(ruleType: string): string {
 function describeAlert(alert: AlertPayload): string {
   const parts: string[] = [ruleLabel(alert.rule_triggered)]
   if (alert.amount !== undefined && alert.amount !== null) {
-    parts.push(formatAmount(alert.amount))
+    parts.push(formatAmount(alert.amount, alert.asset))
   }
   if (alert.function_name) {
     parts.push(alert.function_name)
   }
   return parts.join(' · ')
+}
+
+/** Slack mrkdwn control characters that must be escaped in user-supplied text. */
+export function escapeSlackText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** Discord rejects messages longer than this. */
+export const DISCORD_MAX_MESSAGE_LENGTH = 2000
+/** Slack rejects messages longer than this. */
+export const SLACK_MAX_MESSAGE_LENGTH = 4000
+
+export function truncateMessage(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text
+  if (maxLength <= 1) return text.slice(0, Math.max(0, maxLength))
+  return `${text.slice(0, maxLength - 1)}…`
+}
+
+export interface SlackMessagePayload {
+  text: string
+}
+
+export interface DiscordMessagePayload {
+  content: string
+  allowed_mentions: { parse: [] }
+}
+
+/**
+ * Build a Slack message for an alert. All interpolated text is escaped so a
+ * hostile label cannot trigger mentions (`<!channel>`, `@everyone`) or inject
+ * disguised links.
+ */
+export function summarizeAlertForSlack(
+  alert: AlertPayload,
+  contractLabel: string,
+  network?: string
+): SlackMessagePayload {
+  const isMainnet = !network || network === 'mainnet'
+  const networkPrefix = isMainnet ? '' : `[${escapeSlackText(network)}] `
+  const text = `${networkPrefix}${escapeSlackText(contractLabel)}: ${escapeSlackText(
+    describeAlert(alert)
+  )}`
+  return { text: truncateMessage(text, SLACK_MAX_MESSAGE_LENGTH) }
+}
+
+/**
+ * Build a Discord message for an alert. `allowed_mentions.parse` is emptied so
+ * no mention syntax in the content can ping anyone, and the content is capped
+ * at Discord's 2,000 character limit.
+ */
+export function summarizeAlertForDiscord(
+  alert: AlertPayload,
+  contractLabel: string,
+  network?: string
+): DiscordMessagePayload {
+  const isMainnet = !network || network === 'mainnet'
+  const networkPrefix = isMainnet ? '' : `[${network}] `
+  const content = `${networkPrefix}${contractLabel}: ${describeAlert(alert)}`
+  return {
+    content: truncateMessage(content, DISCORD_MAX_MESSAGE_LENGTH),
+    allowed_mentions: { parse: [] },
+  }
 }
 
 function showNotification(

@@ -32,4 +32,31 @@ describe('next.config security headers', () => {
     expect(csp).toMatch(/default-src 'self'/)
     expect(csp).toMatch(/frame-src 'self' https:\/\/connect\.freighter\.app/)
   })
+
+  it('restricts script-src to self and the nonce', async () => {
+    const csp = (await headerMap()).get('Content-Security-Policy') ?? ''
+    const scriptSrc = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src'))
+    expect(scriptSrc).toBeDefined()
+    expect(scriptSrc).toContain("'self'")
+    expect(scriptSrc).toMatch(/'nonce-[^']+'/)
+    // Data hosts must never be trusted as script sources.
+    expect(scriptSrc).not.toMatch(/https?:\/\//)
+    expect(scriptSrc).not.toContain('wss:')
+  })
+
+  it('keeps network origins in connect-src without wss:', async () => {
+    const csp = (await headerMap()).get('Content-Security-Policy') ?? ''
+    const connectSrc = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('connect-src'))
+    expect(connectSrc).toBeDefined()
+    expect(connectSrc).toContain("'self'")
+    expect(connectSrc).not.toContain('wss:')
+  })
+
+  it('declares style-src, img-src and font-src directives', async () => {
+    const csp = (await headerMap()).get('Content-Security-Policy') ?? ''
+    const directives = csp.split(';').map((d) => d.trim())
+    expect(directives.some((d) => d.startsWith('style-src'))).toBe(true)
+    expect(directives.some((d) => d.startsWith('img-src'))).toBe(true)
+    expect(directives.some((d) => d.startsWith('font-src'))).toBe(true)
+  })
 })

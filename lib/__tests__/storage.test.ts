@@ -484,6 +484,138 @@ describe('corrupted storage', () => {
   })
 })
 
+describe('malformed entries and non-array values (Issue #596)', () => {
+  afterEach(() => {
+    clearStorageErrorHandlers()
+  })
+
+  it('returns the valid entries when one entry is malformed and warns', () => {
+    const events: unknown[] = []
+    const off = onStorageError((e) => events.push(e))
+    localStorage.setItem(
+      STORAGE_KEYS.contracts,
+      JSON.stringify([contract1, { id: 'bad' }, contract2])
+    )
+    const contracts = getContracts()
+    off()
+    expect(contracts.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(events.length).toBeGreaterThan(0)
+  })
+
+  it('returns an empty list without throwing for a stored non-array value', () => {
+    localStorage.setItem(STORAGE_KEYS.contracts, '{"not":"an array"}')
+    expect(() => getContracts()).not.toThrow()
+    expect(getContracts()).toEqual([])
+  })
+
+  it('returns an empty list without throwing for a stored string value', () => {
+    localStorage.setItem(STORAGE_KEYS.contracts, '"just a string"')
+    expect(() => getContracts()).not.toThrow()
+    expect(getContracts()).toEqual([])
+  })
+})
+
+describe('corrupt storage quarantine (Issue #597)', () => {
+  const corruptKeys = () =>
+    Object.keys(localStorageMock as unknown as Record<string, string>).filter(
+      (k) => k.startsWith('txwatch_corrupt_')
+    )
+
+  const findCorruptEntries = (): Array<{ key: string; value: string }> => {
+    const entries: Array<{ key: string; value: string }> = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key && key.startsWith('txwatch_corrupt_')) {
+        entries.push({ key, value: localStorage.getItem(key) ?? '' })
+      }
+    }
+    return entries
+  }
+
+  afterEach(() => {
+    clearStorageErrorHandlers()
+  })
+
+  it('quarantines bad JSON under txwatch_corrupt_<key>_<timestamp> before overwriting', () => {
+    localStorage.setItem(STORAGE_KEYS.contracts, '{broken')
+    expect(getContracts()).toEqual([])
+    const quarantined = findCorruptEntries()
+    expect(quarantined.length).toBeGreaterThan(0)
+    expect(quarantined[0].key).toMatch(
+      new RegExp(`^txwatch_corrupt_${STORAGE_KEYS.contracts}_\\d+$`)
+    )
+    expect(quarantined[0].value).toBe('{broken')
+    // The original key is untouched until the next write.
+    expect(localStorage.getItem(STORAGE_KEYS.contracts)).toBe('{broken')
+    // A subsequent save must not destroy the quarantined copy.
+    saveContract(contract1)
+    expect(findCorruptEntries().some((e) => e.value === '{broken')).toBe(true)
+    expect(getContracts().map((c) => c.id)).toEqual(['c1'])
+  })
+
+  it('quarantines a partly invalid list and keeps the valid entries', () => {
+    const raw = JSON.stringify([contract1, { id: 'bad' }, contract2])
+    localStorage.setItem(STORAGE_KEYS.contracts, raw)
+    const contracts = getContracts()
+    expect(contracts.map((c) => c.id)).toEqual(['c1', 'c2'])
+    const quarantined = findCorruptEntries()
+    expect(quarantined.length).toBeGreaterThan(0)
+    expect(quarantined[0].key).toMatch(
+      new RegExp(`^txwatch_corrupt_${STORAGE_KEYS.contracts}_\\d+$`)
+    )
+    expect(quarantined[0].value).toBe(raw)
+    // Valid entries survive a subsequent save.
+    saveContract({ ...contract2, label: 'Contract Beta Updated' })
+    const after = getContracts()
+    expect(after.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(after.find((c) => c.id === 'c2')?.label).toBe(
+      'Contract Beta Updated'
+    )
+  })
+
+  it('quarantines a non-array stored value', () => {
+    localStorage.setItem(STORAGE_KEYS.contracts, '{}')
+    expect(getContracts()).toEqual([])
+    const quarantined = findCorruptEntries()
+    expect(quarantined.length).toBeGreaterThan(0)
+    expect(quarantined[0].value).toBe('{}')
+  })
+
+  it('onStorageError returns a working unsubscribe function', () => {
+    const events: unknown[] = []
+    const off = onStorageError((e) => events.push(e))
+    expect(typeof off).toBe('function')
+    localStorage.setItem(STORAGE_KEYS.contracts, '{broken')
+    getContracts()
+    const countAfterFirst = events.length
+    expect(countAfterFirst).toBeGreaterThan(0)
+    off()
+    localStorage.setItem(STORAGE_KEYS.contracts, '{broken again')
+    getContracts()
+    expect(events.length).toBe(countAfterFirst)
+  })
+
+  it('unsubscribing one handler leaves other handlers registered', () => {
+    const a: unknown[] = []
+    const b: unknown[] = []
+    const offA = onStorageError((e) => a.push(e))
+    const offB = onStorageError((e) => b.push(e))
+    offA()
+    localStorage.setItem(STORAGE_KEYS.contracts, '{broken')
+    getContracts()
+    offB()
+    expect(a).toHaveLength(0)
+    expect(b.length).toBeGreaterThan(0)
+  })
+
+  it('exposes the corrupt keys for download', () => {
+    localStorage.setItem(STORAGE_KEYS.contracts, '{broken')
+    getContracts()
+    const keys = corruptKeys()
+    expect(keys.length).toBeGreaterThan(0)
+  })
+})
+
 describe('clearTxWatchStorage', () => {
   it('removes only TxWatch keys and leaves unrelated origin keys intact', async () => {
     const s = await import('../storage')
@@ -505,6 +637,20 @@ describe('clearTxWatchStorage', () => {
     s.clearTxWatchStorage([STORAGE_KEYS.contracts])
     expect(localStorage.getItem(STORAGE_KEYS.contracts)).toBeNull()
     expect(localStorage.getItem(STORAGE_KEYS.alerts)).not.toBeNull()
+  })
+
+  it('leaves no registered txwatch_* key, local or session, after a full reset (#368)', async () => {
+    const s = await import('../storage')
+    const { TXWATCH_KEYS } = await import('../storageKeys')
+    for (const key of TXWATCH_KEYS) {
+      localStorage.setItem(key, 'x')
+      sessionStorage.setItem(key, 'x')
+    }
+    s.clearTxWatchStorage()
+    for (const key of TXWATCH_KEYS) {
+      expect(localStorage.getItem(key)).toBeNull()
+      expect(sessionStorage.getItem(key)).toBeNull()
+    }
   })
 })
 

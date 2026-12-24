@@ -36,6 +36,33 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`sticky top-0 z-[1000] flex items-center justify-between gap-3 px-4 py-2 text-sm text-gray-900 ${
+        online ? 'bg-amber-100' : 'bg-red-100'
+      }`}
+    >
+      <span>
+        {online ? 'Back online' : 'You are offline'}
+        {pendingCount > 0
+          ? ` — ${pendingCount} change${pendingCount === 1 ? '' : 's'} waiting to sync`
+          : ''}
+      </span>
+      {pendingCount > 0 && (
+        <button
+          type="button"
+          onClick={handleRetryAll}
+          disabled={retrying}
+          className={`rounded-md border border-gray-900 bg-transparent px-3 py-1 text-[0.8125rem] text-gray-900 ${
+            retrying ? 'cursor-default' : 'cursor-pointer'
+          }`}
+        >
+          {retrying ? 'Retrying…' : 'Retry all'}
+        </button>
+      )}
+    </div>
+  );
     <html lang="en" className="dark">
       <body className="min-h-screen bg-zinc-950 text-zinc-100">
         <ToastProvider>
