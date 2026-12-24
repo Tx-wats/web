@@ -112,8 +112,13 @@ function computePruneResult(
       oldestPrunedTimestamp = alert.timestamp
     }
   }
+
+export function getMaxAlertsPerContract(): number {
+=======
   return { prunedCount, oldestPrunedTimestamp }
 }
+
+export function getMaxAlertsPerContract(): number {
 =======
 
 export function getMaxAlertsPerContract(): number {
@@ -188,7 +193,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {
@@ -201,7 +205,7 @@ function setTrackedItem(storage: Storage, key: string, value: string) {
   }
 }
 
-export function pruneOldAlerts() {
+export function pruneOldAlerts(): AlertPruneResult {
   const storage = getStorage()
   if (!storage) return NO_PRUNE
   const cutoff = Date.now() - getRetentionDays() * 24 * 60 * 60 * 1000
@@ -503,7 +507,6 @@ export function saveContract(contract: WatchedContract): boolean {
     throw new MaxRulesPerContractError(contract.id, contract.rules.length, MAX_RULES_PER_CONTRACT)
   }
 
-  const updated = { ...contract, enabled: contract.enabled ?? true, updated_at: Date.now() }
   const updated = {
     ...contract,
     enabled: contract.enabled ?? true,

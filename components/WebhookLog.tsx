@@ -100,7 +100,6 @@ export function exportCSV(
   }, 1000)
 }
 
-export default function WebhookLog({ alerts, network, contractLabel }: WebhookLogProps) {
 export default function WebhookLog({
   alerts,
   network,
@@ -203,7 +202,6 @@ export default function WebhookLog({
       }
       return true
     })
-  }, [alerts, selectedFilter, debouncedSearch, range, customFrom, customTo, isInvertedRange, showTestDeliveries])
   }, [
     alerts,
     selectedFilter,
@@ -212,6 +210,7 @@ export default function WebhookLog({
     customFrom,
     customTo,
     isInvertedRange,
+    showTestDeliveries,
     now,
   ])
 
@@ -235,7 +234,6 @@ export default function WebhookLog({
       return
     }
     setPage(0)
-  }, [selectedFilter, debouncedSearch, range, customFrom, customTo, pageSize, sortDirection, showTestDeliveries])
   }, [
     selectedFilter,
     debouncedSearch,
@@ -244,6 +242,8 @@ export default function WebhookLog({
     customTo,
     pageSize,
     sortDirection,
+    showTestDeliveries,
+    now,
   ])
 
   // Mirror filters into URL search params
@@ -269,7 +269,6 @@ export default function WebhookLog({
         : window.location.pathname
       window.history.replaceState(null, '', newUrl)
     }
-  }, [selectedFilter, debouncedSearch, range, customFrom, customTo, sortDirection, currentPage, showTestDeliveries])
     const { pathname, hash } = window.location
     const newUrl = `${qs ? `${pathname}?${qs}` : pathname}${hash}`
     window.history.replaceState(window.history.state, '', newUrl)
@@ -281,6 +280,8 @@ export default function WebhookLog({
     customTo,
     sortDirection,
     currentPage,
+    showTestDeliveries,
+    now,
   ])
 
   if (alerts.length === 0) {

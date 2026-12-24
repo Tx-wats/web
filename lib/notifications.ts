@@ -1,6 +1,6 @@
 import type { AlertPayload } from '@/types'
 import { NOTIFICATIONS_KEY } from '@/lib/storageKeys'
-import { getRuleMeta } from '@/lib/rules'
+import { getRuleMeta } from '@/lib/ruleMeta'
 import { formatAmount } from '@/lib/format'
 
 export const NOTIFY_THROTTLE_MS = 10000
