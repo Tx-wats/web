@@ -9,6 +9,7 @@ import {
   syncSaveContract,
   syncDeleteContract,
   isConflictError,
+  refreshContracts,
 } from '@/lib/contractSync'
 import {
   getContract,
@@ -72,6 +73,8 @@ export default function ContractDetailPage({
   const [contract, setContract] = useState<WatchedContract | null>(null)
   const [alerts, setAlerts] = useState<AlertPayload[]>([])
   const [mounted, setMounted] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [apiError, setApiError] = useState<string | null>(null)
   const [contractNotFound, setContractNotFound] = useState(false)
   const [showDelete, setShowDelete] = useState(false)
   const [showEditRules, setShowEditRules] = useState(false)
@@ -136,15 +139,44 @@ export default function ContractDetailPage({
   )
 
   useEffect(() => {
+    let cancelled = false
     const c = getContract(params.id)
-    if (!c) {
-      setContractNotFound(true)
+    if (c) {
+      setContract(c)
+      setAlerts(getAlerts(c.contract_id))
       setMounted(true)
       return
     }
-    setContract(c)
-    setAlerts(getAlerts(c.contract_id))
+
+    setLoading(true)
+    setApiError(null)
+    setContractNotFound(false)
     setMounted(true)
+
+    refreshContracts()
+      .then((res) => {
+        if (cancelled) return
+        const remote = res.contracts.find((item) => item.id === params.id) ?? getContract(params.id)
+        if (remote) {
+          setContract(remote)
+          setAlerts(getAlerts(remote.contract_id))
+        } else if (res.error) {
+          setApiError(res.error)
+        } else {
+          setContractNotFound(true)
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        setApiError('Failed to reach the API')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [params.id])
 
   useEffect(() => {
@@ -280,11 +312,16 @@ export default function ContractDetailPage({
   function handleDuplicate() {
     if (!contract) return
     try {
+      const headerNames = Object.keys(contract.webhook_headers ?? {})
       sessionStorage.setItem(
         'txwatch_duplicate_contract',
         JSON.stringify({
           label: `${contract.label} (copy)`,
           webhook_url: contract.webhook_url,
+          webhook_format: contract.webhook_format,
+          ...(headerNames.length > 0
+            ? { webhook_header_names: headerNames }
+            : {}),
           rules: contract.rules,
         })
       )
@@ -518,6 +555,73 @@ export default function ContractDetailPage({
 
   if (!mounted) return null
 
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-3" role="status" aria-live="polite">
+          <div className="flex justify-center">
+            <svg
+              className="w-8 h-8 text-indigo-400 animate-spin"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+              />
+            </svg>
+          </div>
+          <p className="text-sm text-zinc-400">Loading contract…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (apiError) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-4 max-w-sm">
+          <div className="flex justify-center">
+            <svg
+              className="w-16 h-16 text-amber-500/80"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.5}
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+              />
+            </svg>
+          </div>
+          <h2 className="text-xl font-semibold text-zinc-100">
+            Unable to Reach Server
+          </h2>
+          <p className="text-sm text-zinc-400">
+            Could not load this contract because the API is currently unreachable.
+          </p>
+          <button
+            onClick={() => router.push('/contracts')}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Back to Contracts
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   if (contractNotFound) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
@@ -533,7 +637,7 @@ export default function ContractDetailPage({
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 strokeWidth={1.5}
-                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
           </div>

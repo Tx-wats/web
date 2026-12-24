@@ -209,7 +209,15 @@ function validateRule(rule: unknown): AlertRule | string {
     if (type === 'LargeTransfer') {
       const threshold = (rule as { threshold_xlm?: unknown }).threshold_xlm
       if (typeof threshold !== 'number') return 'threshold_xlm must be a number'
-      return `invalid threshold_xlm: ${validateThresholdNumber(threshold) ?? 'must be a valid number'}`
+      const asset =
+        typeof (rule as { asset?: unknown }).asset === 'string'
+          ? (rule as { asset?: string }).asset
+          : undefined
+      const decimals =
+        typeof (rule as { decimals?: unknown }).decimals === 'number'
+          ? (rule as { decimals?: number }).decimals
+          : undefined
+      return `invalid threshold_xlm: ${validateThresholdNumber(threshold, asset, decimals) ?? 'must be a valid number'}`
     }
     if (type === 'AdminFunctionCalled')
       return 'function_names must be an array of strings'
