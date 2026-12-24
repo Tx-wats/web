@@ -7,7 +7,7 @@ import {
 } from '@/types'
 import { HORIZON_URLS } from './stellar'
 import { safeParseStorage, storageLogger } from './storageLogger'
-import { isValidTimestamp } from './timestamp'
+import { isValidTimestamp } from './types'
 import {
   DEFAULT_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
@@ -27,7 +27,11 @@ const STORAGE_EVENT = 'txwatch:storage'
 const STORAGE_ERROR_EVENT = 'txwatch:storage-error'
 const CORRUPT_KEY_PREFIX = 'txwatch_corrupt_'
 
-const SUPPORTED_NETWORKS: readonly Network[] = ['mainnet', 'testnet', 'futurenet']
+const SUPPORTED_NETWORKS: readonly Network[] = [
+  'mainnet',
+  'testnet',
+  'futurenet',
+]
 
 // Accessing `localStorage` itself (not just getItem/setItem) throws a
 // SecurityError in browsers where storage access is blocked - e.g. Safari
@@ -88,8 +92,7 @@ function isValidAlert(value: unknown): value is AlertPayload {
   return (
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
-    isValidTimestamp(value.timestamp)
-    typeof value.timestamp === 'number' &&
+    isValidTimestamp(value.timestamp) &&
     (value.asset === undefined || typeof value.asset === 'string')
   )
 }
@@ -206,7 +209,10 @@ export interface AlertPruneResult {
   oldestPrunedTimestamp: number | null
 }
 
-const NO_PRUNE: AlertPruneResult = { prunedCount: 0, oldestPrunedTimestamp: null }
+const NO_PRUNE: AlertPruneResult = {
+  prunedCount: 0,
+  oldestPrunedTimestamp: null,
+}
 
 function notifyAlertsPruned(result: AlertPruneResult) {
   if (result.prunedCount <= 0) return
@@ -234,13 +240,8 @@ function computePruneResult(
       oldestPrunedTimestamp = alert.timestamp
     }
   }
-
-export function getMaxAlertsPerContract(): number {
-=======
   return { prunedCount, oldestPrunedTimestamp }
 }
-
-export function getMaxAlertsPerContract(): number {
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()
@@ -266,11 +267,7 @@ export function getRetentionDays(): number {
 export function setRetentionDays(days: number) {
   const storage = getStorage()
   if (!storage || !Number.isFinite(days) || days < MIN_RETENTION_DAYS) return
-  setTrackedItem(
-    storage,
-    RETENTION_KEY,
-    String(normalizeRetentionDays(days))
-  )
+  setTrackedItem(storage, RETENTION_KEY, String(normalizeRetentionDays(days)))
   pruneOldAlerts()
 }
 
@@ -650,7 +647,11 @@ export function replaceContracts(list: WatchedContract[]): boolean {
     }
     seen.add(key)
     if (Array.isArray(c.rules) && c.rules.length > MAX_RULES_PER_CONTRACT) {
-      throw new MaxRulesPerContractError(c.id, c.rules.length, MAX_RULES_PER_CONTRACT)
+      throw new MaxRulesPerContractError(
+        c.id,
+        c.rules.length,
+        MAX_RULES_PER_CONTRACT
+      )
     }
   }
 
@@ -670,8 +671,15 @@ export function saveContract(contract: WatchedContract): boolean {
     throw new DuplicateContractError(contract.contract_id, contract.network)
   }
 
-  if (Array.isArray(contract.rules) && contract.rules.length > MAX_RULES_PER_CONTRACT) {
-    throw new MaxRulesPerContractError(contract.id, contract.rules.length, MAX_RULES_PER_CONTRACT)
+  if (
+    Array.isArray(contract.rules) &&
+    contract.rules.length > MAX_RULES_PER_CONTRACT
+  ) {
+    throw new MaxRulesPerContractError(
+      contract.id,
+      contract.rules.length,
+      MAX_RULES_PER_CONTRACT
+    )
   }
 
   const updated = {
@@ -883,31 +891,6 @@ export function addAlert(
     contract_id:
       alert.contract_id ?? (alert as { contractId?: string }).contractId,
   }
-  const all = [...load<AlertPayload>(ALERTS_KEY), normalizedAlert]
-
-  // Only the contract of the newly added alert can newly exceed the cap;
-  // every other contract was already capped on a previous call.  Trim only
-  // that contract's oldest overflow instead of rebuilding counts for all
-  // contracts on every addAlert call (was O(n log n) full regroup+sort).
-  const cap = getAlertCap()
-  const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
-  let contractCount = 0
-  for (const a of all) {
-    if (`${a.contract_id}::${a.network ?? ''}` === key) contractCount++
-  }
-
-  let capped = all
-  if (contractCount > cap) {
-    const overflow = contractCount - cap
-    const contractIdx = all
-      .map((a, i) => ({ a, i }))
-      .filter(({ a }) => `${a.contract_id}::${a.network ?? ''}` === key)
-      .sort(({ a: x }, { a: y }) => x.timestamp - y.timestamp) // oldest first
-    const drop = new Set(contractIdx.slice(0, overflow).map(({ i }) => i))
-    capped = all.filter((_, i) => !drop.has(i))
-  }
-
-  save(ALERTS_KEY, capped)
   if (!isValidAlert(normalizedAlert)) {
     storageLogger.warn('storage: rejected invalid alert', {
       key: ALERTS_KEY,
@@ -930,24 +913,10 @@ export function addAlert(
     const sameContract = existing.filter(
       (a) => `${a.contract_id}::${a.network ?? ''}` === key
     )
-    const newest = sameContract
-      .slice()
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, cap - 1)
-    const nextAlerts = [...others, ...newest, normalizedAlert]
-    save(ALERTS_KEY, nextAlerts)
-    // This per-contract cap trims `sameContract` down to `newest`, which is
-    // a prune just like trimAlertsToRetention/pruneOldAlerts - subscribers
-    // to the alerts-pruned event (e.g. UI showing "N alerts pruned") must
-    // be notified here too, not just via the generic storage-change event.
-    const prune = computePruneResult(sameContract, newest)
-    if (prune.prunedCount > 0) notifyAlertsPruned(prune)
-  } else {
-    save(ALERTS_KEY, [...existing, normalizedAlert])
-
     // Only trim the overflowing contract group instead of rebuilding counts
     // over every alert on each call.
     let next: AlertPayload[]
+    let prune = NO_PRUNE
     if (sameContract.length >= cap) {
       const others = existing.filter(
         (a) => `${a.contract_id}::${a.network ?? ''}` !== key
@@ -957,6 +926,7 @@ export function addAlert(
         .sort((a, b) => b.timestamp - a.timestamp)
         .slice(0, cap - 1)
       next = [...others, ...newest, normalizedAlert]
+      prune = computePruneResult(sameContract, newest)
     } else {
       next = [...existing, normalizedAlert]
     }
@@ -968,6 +938,9 @@ export function addAlert(
       continue
     }
     save(ALERTS_KEY, next)
+    // Trimming to the per-contract cap is a prune too, so subscribers to the
+    // alerts-pruned event must hear about it.
+    notifyAlertsPruned(prune)
     return normalizedAlert
   }
   return normalizedAlert
@@ -977,7 +950,9 @@ export function addAlert(
 // a single read-modify-write instead of one localStorage round trip per
 // alert, which is what made syncing a page of N alerts cost N full writes.
 export function addAlerts(
-  alerts: (AlertPayload | (AlertPayload & { contractId?: string; id?: string }))[]
+  alerts: (
+    AlertPayload | (AlertPayload & { contractId?: string; id?: string })
+  )[]
 ): AlertPayload[] {
   if (alerts.length === 0) return []
   if (alerts.length === 1) return [addAlert(alerts[0])]

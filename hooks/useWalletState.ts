@@ -77,7 +77,7 @@ export interface WalletState {
   publish: (
     publicKey: string | null,
     network?: string | null,
-    networkPassphrase?: string | null,
+    networkPassphrase?: string | null
   ) => void
 }
 
@@ -93,14 +93,16 @@ export interface WalletState {
 export function useWalletState(): WalletState {
   const [publicKey, setPublicKey] = useState<string | null>(null)
   const [network, setNetwork] = useState<string | null>(null)
-  const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(null)
+  const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(
+    null
+  )
   const [initialized, setInitialized] = useState(false)
 
   const publish = useCallback(
     (
       next: string | null,
       nextNetwork: string | null = null,
-      nextNetworkPassphrase: string | null = null,
+      nextNetworkPassphrase: string | null = null
     ) => {
       setPublicKey(next)
       setNetwork(nextNetwork)
@@ -111,7 +113,7 @@ export function useWalletState(): WalletState {
         networkPassphrase: nextNetworkPassphrase,
       })
     },
-    [],
+    []
   )
 
   // One shared watcher for the whole app; no per-instance polling.
@@ -132,7 +134,7 @@ export function useWalletState(): WalletState {
         publish(
           connection.publicKey,
           connection.network ?? null,
-          connection.networkPassphrase ?? null,
+          connection.networkPassphrase ?? null
         )
       }
       setInitialized(true)
@@ -155,7 +157,7 @@ export function useWalletState(): WalletState {
           publish(
             connection.publicKey,
             connection.network ?? null,
-            connection.networkPassphrase ?? null,
+            connection.networkPassphrase ?? null
           )
         }
       }
@@ -174,10 +176,10 @@ export function useWalletState(): WalletState {
     () =>
       subscribeWallet((detail: WalletChangeDetail) => {
         setPublicKey(detail.publicKey)
-        setNetwork(detail.network)
-        setNetworkPassphrase(detail.networkPassphrase)
+        setNetwork(detail.network ?? null)
+        setNetworkPassphrase(detail.networkPassphrase ?? null)
       }),
-    [],
+    []
   )
 
   return { publicKey, network, networkPassphrase, initialized, publish }

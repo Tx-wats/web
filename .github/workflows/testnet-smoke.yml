@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      issues: write
 
     steps:
       - name: Checkout
@@ -28,6 +29,72 @@ jobs:
         run: npm ci
 
       - name: Run smoke tests
+        id: smoke
         run: npm run test:smoke
         env:
           TESTNET_SMOKE: '1'
+
+      # On failure, open a pinned tracking issue (or comment on the existing
+      # one) so a nightly testnet outage or regression is noticed instead of
+      # silently sitting in the Actions tab.
+      - name: Report failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Testnet smoke workflow is failing'
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const body = `The \`testnet-smoke\` workflow failed on ${new Date().toISOString()}.\n\nSee the run: ${runUrl}\n\nThis issue stays open until the next successful run closes it automatically.`
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'testnet-smoke',
+            })
+            const existing = issues.find((i) => i.title === title)
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              })
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['testnet-smoke'],
+              })
+            }
+
+      # On success, close the tracking issue (if any) so it does not linger
+      # once testnet/the lookup code is healthy again.
+      - name: Close tracking issue on green run
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Testnet smoke workflow is failing'
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'testnet-smoke',
+            })
+            const existing = issues.find((i) => i.title === title)
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Resolved by a green run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              })
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              })
+            }

@@ -10,7 +10,7 @@ import {
 } from '@/lib/storage'
 import {
   isApiConfigured,
-  listContracts,
+  listContractsPaginated,
   createContract,
   updateContract,
   removeContract,
@@ -163,7 +163,11 @@ function retryAfterMs(e: unknown): number | undefined {
   if (!e || typeof e !== 'object') return undefined
   const anyErr = e as { retryAfter?: unknown; headers?: unknown }
   let raw: unknown = anyErr.retryAfter
-  if (raw === undefined && anyErr.headers && typeof anyErr.headers === 'object') {
+  if (
+    raw === undefined &&
+    anyErr.headers &&
+    typeof anyErr.headers === 'object'
+  ) {
     const headers = anyErr.headers as Record<string, unknown>
     raw = headers['retry-after'] ?? headers['Retry-After']
   }
@@ -533,9 +537,10 @@ export async function resolveConflict(
 }
 
 /** Return both versions of a conflicted contract for side-by-side comparison. */
-export function getConflictVersions(
-  id: string
-): { local?: WatchedContract; server?: WatchedContract } {
+export function getConflictVersions(id: string): {
+  local?: WatchedContract
+  server?: WatchedContract
+} {
   const status = getSyncStatuses()[id]
   if (status?.state !== 'conflict') return {}
   return { local: status.local, server: status.server }
@@ -643,7 +648,11 @@ function normalizePreviousSecret(c: WatchedContract): WatchedContract {
   )
   const expired = expiresAt === undefined || expiresAt <= Date.now()
   if (!previous || expired) {
-    const { webhook_secret_previous: _p, webhook_secret_previous_expires_at: _e, ...rest } = c as WatchedContract & {
+    const {
+      webhook_secret_previous: _p,
+      webhook_secret_previous_expires_at: _e,
+      ...rest
+    } = c as WatchedContract & {
       webhook_secret_previous?: unknown
       webhook_secret_previous_expires_at?: unknown
     }
@@ -694,6 +703,8 @@ export async function refreshContracts(): Promise<{
   const fetchedIds = new Set<string>(saved?.ids ?? [])
   let cursor: string | null | undefined = saved?.cursor ?? undefined
   let pages = 0
+  // Only a listing read to the end can prove a contract is gone remotely.
+  let complete = false
 
   // Snapshot of sync status before this refresh overwrites it, so we can
   // tell which local-only contracts were previously confirmed by the server.
@@ -701,11 +712,14 @@ export async function refreshContracts(): Promise<{
 
   try {
     for (;;) {
-      const page = await listContracts({
-        limit: CONTRACTS_PAGE_LIMIT,
+      // `limit: 1` returns after a single non-empty page, so progress can be
+      // saved between requests.
+      const page = await listContractsPaginated({
+        limit: 1,
+        pageSize: CONTRACTS_PAGE_LIMIT,
         cursor: cursor ?? undefined,
       })
-      const items = page.items ?? []
+      const items = page.contracts
       for (const c of items) {
         if (!fetchedIds.has(c.id)) {
           fetchedIds.add(c.id)
@@ -728,28 +742,26 @@ export async function refreshContracts(): Promise<{
       })
 
       pages += 1
-      if (!page.nextCursor || pages >= CONTRACTS_MAX_PAGES) break
+      if (!page.nextCursor) {
+        complete = true
+        break
+      }
+      if (pages >= CONTRACTS_MAX_PAGES) break
       cursor = page.nextCursor
     }
 
-    const remoteIds = new Set(fetched.map((c) => c.id))
-    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
-    replaceContracts([...fetched, ...localOnly])
-    fetched.forEach((c) => {
     const queue = getSyncQueue()
     const local = getContracts()
     const localById = new Map(local.map((c) => [c.id, c]))
-    const remoteIds = new Set(fetched.map((c) => c.id))
-    const localOnly = local.filter((c) => !remoteIds.has(c.id))
+    // `fetchedIds` also covers pages fetched before an interrupted refresh was
+    // resumed; `fetched` alone would make those look deleted on the server.
+    const localOnly = local.filter((c) => !fetchedIds.has(c.id))
+    const resumed = local.filter(
+      (c) => fetchedIds.has(c.id) && !fetched.some((f) => f.id === c.id)
+    )
 
     // Keep the local version of any remote contract with a queued change so
     // an unsent offline edit is not replaced by the server copy (#650).
-    const remoteIds = new Set(fetched.map((c) => c.id))
-    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
-    const queue = getSyncQueue()
-    const localById = new Map(getContracts().map((c) => [c.id, c]))
-    // Keep the local version of any contract with a queued change so an
-    // unsent offline edit is not replaced by the server copy (#650).
     const merged = fetched.map((c) => {
       const pending = queue[c.id]
       const chosen = pending ? (localById.get(c.id) ?? pending.contract) : c
@@ -758,8 +770,13 @@ export async function refreshContracts(): Promise<{
 
     const neverConfirmed: WatchedContract[] = []
     const removedRemotely: WatchedContract[] = []
+    const unlisted: WatchedContract[] = []
     for (const c of localOnly) {
       if (statusesBefore[c.id]?.state === 'synced') {
+        if (!complete) {
+          unlisted.push(c)
+          continue
+        }
         // Confirmed by the server before, now missing: deleted elsewhere.
         removedRemotely.push(c)
       } else {
@@ -767,22 +784,31 @@ export async function refreshContracts(): Promise<{
       }
     }
 
-    replaceContracts([...merged, ...neverConfirmed])
-
     replaceContracts([
+      ...resumed.map(normalizePreviousSecret),
+      ...unlisted.map(normalizePreviousSecret),
       ...merged,
-      ...localOnly.map((c) => normalizePreviousSecret(c)),
+      ...neverConfirmed.map(normalizePreviousSecret),
     ])
+
     fetched.forEach((c) => {
       if (queue[c.id]) {
-        setStatus(c.id, { state: 'error', error: 'Pending sync', at: Date.now() })
+        setStatus(c.id, {
+          state: 'error',
+          error: 'Pending sync',
+          at: Date.now(),
+        })
         return
       }
       setStatus(c.id, { state: 'synced', at: Date.now() })
     })
 
     neverConfirmed.forEach((c) => {
-      setStatus(c.id, { state: 'error', error: 'Pending upload', at: Date.now() })
+      setStatus(c.id, {
+        state: 'error',
+        error: 'Pending upload',
+        at: Date.now(),
+      })
       // Enqueue as `create`, not `update` — the server has never seen this
       // contract, so retrying must POST rather than PUT (#373).
       if (!queue[c.id]) {

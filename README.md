@@ -143,13 +143,13 @@ Use `horizonUrl(network)` and `sorobanRpcUrl(network)` rather than the constants
 
 SDF runs public RPC for testnet and futurenet only. For mainnet the dashboard defaults to [Gateway.fm](https://gateway.fm)'s keyless public endpoint, so contract lookups work out of the box. Public endpoints are rate-limited and best-effort, so for production set your own:
 
-| Provider | Mainnet endpoint | Key needed |
-| --- | --- | --- |
-| Gateway.fm (default) | `https://soroban-rpc.mainnet.stellar.gateway.fm` | No |
-| Lightsail | `https://rpc.lightsail.network` | No |
-| Ankr | `https://rpc.ankr.com/stellar_soroban` | No (public tier); yes for higher limits |
-| Validation Cloud | `https://mainnet.stellar.validationcloud.io/v1/<API_KEY>/soroban/rpc` | Yes |
-| QuickNode, Blockdaemon, … | provider-specific | Yes |
+| Provider                  | Mainnet endpoint                                                      | Key needed                              |
+| ------------------------- | --------------------------------------------------------------------- | --------------------------------------- |
+| Gateway.fm (default)      | `https://soroban-rpc.mainnet.stellar.gateway.fm`                      | No                                      |
+| Lightsail                 | `https://rpc.lightsail.network`                                       | No                                      |
+| Ankr                      | `https://rpc.ankr.com/stellar_soroban`                                | No (public tier); yes for higher limits |
+| Validation Cloud          | `https://mainnet.stellar.validationcloud.io/v1/<API_KEY>/soroban/rpc` | Yes                                     |
+| QuickNode, Blockdaemon, … | provider-specific                                                     | Yes                                     |
 
 Configure endpoints in `.env.local`. Per-network variables win over the global one, and the Content-Security-Policy `connect-src` allow-list picks up whatever you set:
 
@@ -356,11 +356,28 @@ Every push and pull request to `main` runs these GitHub Actions checks:
 - Lint (`npm run lint`)
 - Formatting (`npm run format:check`)
 - Type-check (`npm run typecheck`)
-- Dependency audit (`npm audit --audit-level=high`; currently non-blocking)
+- Dependency audit (`npm audit --audit-level=high`) — fails the job on any
+  high or critical advisory
 - Tests (`npm test`)
 - Production build (`npm run build`)
 
 See [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+
+### Handling a `npm audit` advisory with no fix available
+
+If `npm audit --audit-level=high` fails CI and no fixed version exists yet
+(`npm audit fix` has nothing to apply):
+
+1. Check whether the vulnerable code path is actually reachable from this
+   project (dev-only dependency, unused transitive feature, etc.).
+2. If it is not reachable, or the risk is accepted, add the advisory to the
+   `overrides`/`audit-level` exception list understood by your audit tool, or
+   pin a patched transitive version via `overrides` in `package.json`.
+3. Document the exception in the PR description (advisory id, why it is
+   accepted or not applicable, and a follow-up issue to remove the
+   workaround once a fix ships).
+4. Never add `continue-on-error: true` back to the audit step — that
+   silently hides future advisories too.
 
 ## Roadmap
 
