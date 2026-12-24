@@ -195,6 +195,20 @@ describe('ContractsPage', () => {
     })
   })
 
+  describe('filter and sort accessibility', () => {
+    it('sets aria-pressed on network and status filter buttons and labels the sort select', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(2))
+      render(<ContractsPage />)
+
+      const allNetworksBtn = screen.getByRole('button', { name: /^All$/i })
+      const testnetBtn = screen.getByRole('button', { name: /^Testnet$/i })
+      expect(allNetworksBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(testnetBtn).toHaveAttribute('aria-pressed', 'false')
+
+      const sortSelect = screen.getByRole('combobox', {
+        name: /sort contracts/i,
+      })
+      expect(sortSelect).toBeInTheDocument()
   describe('selection in flat and grouped views', () => {
     it('selects and deselects the current page in flat view', () => {
       mockedStorage.getContracts.mockReturnValue(makeContracts(15))

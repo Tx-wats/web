@@ -185,6 +185,32 @@ describe('NewContractPage save flow', () => {
   })
 })
 
+describe('NewContractPage discard modal keyboard behavior', () => {
+  it('opens with dialog role, focuses Keep editing, and closes on Cancel or Escape', () => {
+    render(<NewContractPage />)
+    fillForm({ addRule: false })
+
+    const cancelButton = screen.getByRole('button', { name: /^cancel$/i })
+    fireEvent.click(cancelButton)
+
+    const dialog = screen.getByRole('dialog', {
+      name: /discard unsaved changes\?/i,
+    })
+    expect(dialog).toBeInTheDocument()
+
+    const keepEditingButton = screen.getByRole('button', {
+      name: /keep editing/i,
+    })
+    expect(keepEditingButton).toHaveFocus()
+
+    fireEvent.click(keepEditingButton)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(cancelButton)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 describe('NewContractPage draft and duplicate', () => {
   it('restores webhook_format and header names without values from a draft and shows a notice', () => {
     sessionStorage.setItem(

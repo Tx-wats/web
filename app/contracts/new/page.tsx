@@ -45,6 +45,7 @@ import { useNetworkMismatchWarning } from '@/lib/useNetworkMismatchWarning'
 import RuleBuilder from '@/components/RuleBuilder'
 import FieldMessage from '@/components/FieldMessage'
 import FreighterConnect from '@/components/FreighterConnect'
+import Modal from '@/components/Modal'
 import { useToast } from '@/components/ToastProvider'
 
 interface FormErrors {
@@ -591,6 +592,34 @@ export default function NewContractPage() {
 
   return (
     <>
+      <Modal
+        open={showDiscardModal}
+        onClose={() => setShowDiscardModal(false)}
+        title="Discard unsaved changes?"
+        destructive
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-400">
+            Your contract configuration will be lost.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDiscardModal(false)
+                navigateBack()
+              }}
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDiscardModal(false)}
+              className="px-3 py-1.5 rounded-lg border border-zinc-700 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+            >
+              Keep editing
+            </button>
       {showDiscardModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-xl border border-zinc-800 bg-zinc-900 p-5 space-y-4">
@@ -622,7 +651,7 @@ export default function NewContractPage() {
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       <div className="max-w-2xl mx-auto space-y-8">
         {draftExists && (
