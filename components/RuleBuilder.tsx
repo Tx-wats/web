@@ -5,7 +5,6 @@ import { AlertRule, AlertRuleType, isRuleEnabled } from '@/types'
 import { formatRuleAccessibleName, formatRuleSummary } from '@/lib/format'
 import { isValidAlertAsset } from '@/types'
 import { isValidContractId } from '@/lib/stellar'
-import { formatRuleSummary } from '@/lib/format'
 import { MAX_XLM_DECIMALS, validateThreshold } from '@/lib/formatAmount'
 import { getRuleMeta } from '@/lib/ruleMeta'
 import { findOverlappingRule } from '@/lib/ruleOverlap'
@@ -145,7 +144,6 @@ export default function RuleBuilder({
   const errorId = `${idPrefix}-error`
   const warningId = `${idPrefix}-warning`
   const hasThresholdHint = !isNaN(parseFloat(thresholdText))
-  const thresholdDescribedBy = [error ? errorId : null, hasThresholdHint ? thresholdHintId : null].filter(Boolean).join(' ')
   const thresholdDescribedBy = [error ? errorId : null, thresholdHintId]
     .filter(Boolean)
     .join(' ')
@@ -482,11 +480,7 @@ export default function RuleBuilder({
               </option>
             ))}
           </select>
-          <p id={typeHintId} className="text-xs text-zinc-500 mt-1">{getRuleMeta(draftType).description}</p>
           <p id={typeHintId} className="text-xs text-zinc-500 mt-1">
-            {getRuleMeta(draftType).description}
-          </p>
-          <p className="text-xs text-zinc-500 mt-1">
             {getRuleMeta(draftType).description}
           </p>
         </div>
