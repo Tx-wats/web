@@ -1,5 +1,6 @@
 import { isValidContractId, validateWebhookUrl } from '@/lib/stellar'
 import { parseAlertRule } from '@/lib/rules'
+import { getRuleMeta } from '@/lib/ruleMeta'
 import type { AlertRule, Network, WatchedContract } from '@/types'
 
 const DUPLICATE_CONTRACT_KEY = 'txwatch_duplicate_contract'
