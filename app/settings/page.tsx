@@ -1,17 +1,19 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import AlertCapSetting from '@/components/AlertCapSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
+import StorageUsageMeter from '@/components/StorageUsageMeter'
+import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
 import {
   getWebhookSecretPreviousExpiry,
   finishWebhookSecretRotation,
 } from '@/lib/webhookSecrets'
+import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
 
 export default function SettingsPage() {
   const [apiKey, setApiKeyState] = useState('')
@@ -24,6 +26,11 @@ export default function SettingsPage() {
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
+  }, [])
+
+  useEffect(() => {
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
   useEffect(() => {
@@ -79,8 +86,18 @@ export default function SettingsPage() {
     setPreviousSecretExpiry(null)
   }
 
+export default function SettingsPage() {
   const handleExport = () => {
-    exportAllStorageData()
+    const data = exportAllStorageData()
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
   }
 
   const handleReset = () => {
@@ -154,35 +171,12 @@ export default function SettingsPage() {
             </p>
           )}
         </div>
-        <h2 className="text-lg font-semibold">Webhook Secret Rotation</h2>
-        {previousSecretExpiry !== null ? (
-          <div className="space-y-3">
-            <p className="text-sm text-gray-700">
-              The previous webhook secret is still accepted until{' '}
-              <span className="font-medium">
-                {new Date(previousSecretExpiry).toLocaleString()}
-              </span>
-              . Deliveries are signed with both secrets during this grace window.
-            </p>
-            <button
-              type="button"
-              onClick={handleFinishRotation}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50"
-            >
-              Finish rotation
-            </button>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-700">
-            No rotation in progress. Rotating the webhook secret keeps the previous secret
-            valid for a 24-hour grace period so receivers can be redeployed.
-          </p>
-        )}
         <h2 className="text-lg font-semibold">Notifications</h2>
         <NotificationToggle />
       </section>
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Data Management</h2>
+        <StorageUsageMeter />
         <div className="flex flex-wrap gap-3">
           <button
             type="button"

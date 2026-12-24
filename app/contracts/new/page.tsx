@@ -2,7 +2,16 @@
 
 import { useState, useRef, useEffect, useMemo, useId } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertPayload, AlertRule, Network, WatchedContract, WebhookFormat, parseAlertRule } from '@/types'
+import { suggestWebhookFormat } from '@/lib/webhookFormat'
+import WebhookFormatField from '@/components/WebhookFormatField'
+import {
+  AlertPayload,
+  AlertRule,
+  Network,
+  WatchedContract,
+  WebhookFormat,
+  parseAlertRule,
+} from '@/types'
 import { suggestWebhookFormat } from '@/lib/webhookFormat'
 import WebhookFormatField from '@/components/WebhookFormatField'
 import {
@@ -20,11 +29,6 @@ import {
   describeRule,
   TEST_CONTRACT_ID,
 } from '@/lib/api'
-import {
-  sendTestWebhook,
-  type TestWebhookResult,
-} from '@/lib/api'
-import WebhookTestButton from '@/components/WebhookTestButton'
 import WebhookHeadersField from '@/components/WebhookHeadersField'
 import { generateWebhookSecret } from '@/lib/webhookSignature'
 import { generateId } from '@/lib/id'
@@ -38,6 +42,7 @@ import { useNetworkMismatchWarning } from '@/lib/useNetworkMismatchWarning'
 import RuleBuilder from '@/components/RuleBuilder'
 import FieldMessage from '@/components/FieldMessage'
 import FreighterConnect from '@/components/FreighterConnect'
+import Modal from '@/components/Modal'
 import { useToast } from '@/components/ToastProvider'
 
 interface FormErrors {
@@ -63,10 +68,10 @@ export default function NewContractPage() {
   const [webhookUrl, setWebhookUrl] = useState('')
   const [webhookSecret, setWebhookSecret] = useState('')
   const [webhookHeaders, setWebhookHeaders] = useState<Record<string, string>>({})
+  const [webhookHeadersValid, setWebhookHeadersValid] = useState(true)
   const [webhookFormat, setWebhookFormat] = useState<WebhookFormat>('json')
   // Until the user picks a format, the URL's suggestion is applied automatically.
   const [formatTouched, setFormatTouched] = useState(false)
-  const [webhookUrlWarning, setWebhookUrlWarning] = useState<string | null>(null)
   const [webhookUrlWarning, setWebhookUrlWarning] = useState<string | null>(
     null
   )
@@ -95,6 +100,11 @@ export default function NewContractPage() {
 
   // Draft Restoration State
   const [draftExists, setDraftExists] = useState(false)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const DRAFT_KEY = 'txwatch_new_contract_draft'
   const DRAFT_NETWORKS: string[] = ['mainnet', 'testnet', 'futurenet']
 
   // Warns on mount, on network change, and after connecting, not only when the
@@ -131,7 +141,11 @@ export default function NewContractPage() {
     contractId.trim() ||
     webhookUrl.trim() ||
     webhookSecret.trim() ||
+    webhookFormat !== 'json' ||
+    Object.keys(webhookHeaders).length > 0 ||
     rules.length > 0
+    rules.length > 0 ||
+    hasUnfinishedRule
   )
 
   useEffect(() => {
@@ -143,6 +157,10 @@ export default function NewContractPage() {
   useEffect(() => {
     if (isDirty && !saving) {
       const timer = setTimeout(() => {
+        const headerNames = Object.keys(webhookHeaders)
+    if (isDirty && !saving && !draftExists) {
+      draftTimerRef.current = setTimeout(() => {
+        draftTimerRef.current = null
         sessionStorage.setItem(
           NEW_CONTRACT_DRAFT_KEY,
           JSON.stringify({
@@ -150,13 +168,33 @@ export default function NewContractPage() {
             contract_id: contractId,
             network,
             webhook_url: webhookUrl,
+            webhook_format: webhookFormat,
+            ...(headerNames.length > 0
+              ? { webhook_header_names: headerNames }
+              : {}),
             rules,
           })
         )
       }, 500)
-      return () => clearTimeout(timer)
+      return () => {
+        if (draftTimerRef.current) {
+          clearTimeout(draftTimerRef.current)
+          draftTimerRef.current = null
+        }
+      }
     }
-  }, [label, contractId, network, webhookUrl, rules, isDirty, saving])
+  }, [
+    label,
+    contractId,
+    network,
+    webhookUrl,
+    webhookFormat,
+    webhookHeaders,
+    rules,
+    isDirty,
+    saving,
+  ])
+  }, [label, contractId, network, webhookUrl, rules, isDirty, saving, draftExists])
 
   function restoreDraft() {
     try {
@@ -178,7 +216,30 @@ export default function NewContractPage() {
       setWebhookUrl(
         typeof draft.webhook_url === 'string' ? draft.webhook_url : ''
       )
+      if (
+        draft.webhook_format === 'json' ||
+        draft.webhook_format === 'slack' ||
+        draft.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(draft.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(draft.webhook_header_names)
+        ? draft.webhook_header_names.filter(
+            (n: unknown): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
       setRules(parsedRules as AlertRule[])
+      setPrefillNotice(
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.'
+      )
     } catch {
       sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
       setPrefillNotice(
@@ -190,10 +251,18 @@ export default function NewContractPage() {
 
   function discardDraft() {
     sessionStorage.removeItem(NEW_CONTRACT_DRAFT_KEY)
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
+    sessionStorage.removeItem(DRAFT_KEY)
     setDraftExists(false)
     setLabel('')
     setContractId('')
     setWebhookUrl('')
+    setWebhookFormat('json')
+    setFormatTouched(false)
+    setWebhookHeaders({})
     setRules([])
     setErrors({})
   }
@@ -275,10 +344,35 @@ export default function NewContractPage() {
       const data = JSON.parse(raw) as {
         label?: string
         webhook_url?: string
+        webhook_format?: string
+        webhook_header_names?: unknown
         rules?: AlertRule[]
       }
       if (typeof data.label === 'string') setLabel(data.label)
       if (typeof data.webhook_url === 'string') setWebhookUrl(data.webhook_url)
+      if (
+        data.webhook_format === 'json' ||
+        data.webhook_format === 'slack' ||
+        data.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(data.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(data.webhook_header_names)
+        ? data.webhook_header_names.filter(
+            (n): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
+      const notices: string[] = [
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.',
+      ]
       if (Array.isArray(data.rules)) {
         const validRules: AlertRule[] = []
         let dropped = 0
@@ -292,11 +386,12 @@ export default function NewContractPage() {
         }
         setRules(validRules)
         if (dropped > 0) {
-          setPrefillNotice(
+          notices.push(
             `Skipped ${dropped} invalid rule${dropped === 1 ? '' : 's'} from the duplicated contract.`
           )
         }
       }
+      setPrefillNotice(notices.join(' '))
     } catch {
       // ignore malformed pre-fill data
     }
@@ -356,6 +451,10 @@ export default function NewContractPage() {
 
     if (rules.length === 0) {
       e.rules = 'Add at least one alert rule'
+    }
+
+    if (!webhookHeadersValid) {
+      e.webhook_url = e.webhook_url ?? 'Fix or remove invalid webhook headers'
     }
 
     if (hasNetworkMismatch && !mismatchAcknowledged) {
@@ -430,6 +529,18 @@ export default function NewContractPage() {
       return
     }
 
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setErrors((prev) => ({
+        ...prev,
+        rules: isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.',
+      }))
+      setUnfinishedRuleConfirmed(true)
+      rulesRef.current?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+
     setSaving(true)
     const contract: WatchedContract = {
       id: generateId(),
@@ -450,7 +561,8 @@ export default function NewContractPage() {
     if (!result.localSaved) {
       setSaving(false)
       showToast(
-        'Could not save contract: browser storage is full or conflict occurred.',
+        result.error ||
+          'Could not save contract: browser storage is full or conflict occurred.',
         'error'
       )
       return
@@ -482,6 +594,34 @@ export default function NewContractPage() {
 
   return (
     <>
+      <Modal
+        open={showDiscardModal}
+        onClose={() => setShowDiscardModal(false)}
+        title="Discard unsaved changes?"
+        destructive
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-400">
+            Your contract configuration will be lost.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDiscardModal(false)
+                navigateBack()
+              }}
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDiscardModal(false)}
+              className="px-3 py-1.5 rounded-lg border border-zinc-700 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+            >
+              Keep editing
+            </button>
       {showDiscardModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-xl border border-zinc-800 bg-zinc-900 p-5 space-y-4">
@@ -503,6 +643,7 @@ export default function NewContractPage() {
                 type="button"
                 onClick={() => {
                   setShowDiscardModal(false)
+                  discardDraft()
                   navigateBack()
                 }}
                 className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
@@ -512,7 +653,7 @@ export default function NewContractPage() {
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       <div className="max-w-2xl mx-auto space-y-8">
         {draftExists && (
@@ -862,6 +1003,7 @@ export default function NewContractPage() {
             idPrefix="new-contract"
             headers={webhookHeaders}
             onChange={setWebhookHeaders}
+            onValidityChange={setWebhookHeadersValid}
           />
 
           {/* Rules */}
@@ -872,7 +1014,15 @@ export default function NewContractPage() {
             >
               Alert Rules
             </span>
-            <RuleBuilder rules={rules} onChange={setRules} />
+            <RuleBuilder
+              rules={rules}
+              onChange={setRules}
+              onDraftStateChange={(unfinished, editing) => {
+                setHasUnfinishedRule(unfinished)
+                setIsEditingRule(editing)
+                if (!unfinished) setUnfinishedRuleConfirmed(false)
+              }}
+            />
             {errors.rules && (
               <FieldMessage kind="error" id={rulesErrorId} className="mt-1">
                 {errors.rules}
@@ -960,7 +1110,7 @@ export default function NewContractPage() {
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
-              disabled={saving || !isFormValid()}
+              disabled={saving || !webhookHeadersValid || !isFormValid()}
               className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg px-4 py-2.5 transition-colors"
             >
               {saving ? 'Saving…' : 'Save Contract'}
@@ -980,6 +1130,7 @@ export default function NewContractPage() {
             network={network}
             rule={testRule}
             secret={webhookSecret}
+            previousSecret={undefined}
             headers={webhookHeaders}
             format={webhookFormat}
           />

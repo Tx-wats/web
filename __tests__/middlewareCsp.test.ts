@@ -77,4 +77,30 @@ describe('middleware Content-Security-Policy', () => {
     const directiveVal = connectSrc()
     expect(directiveVal).toContain('https://api.custombackend.com')
   })
+
+  it("restricts default-src to 'self' only", () => {
+    expect(directive('default-src').trim()).toBe("default-src 'self'")
+  })
+
+  it("restricts script-src to 'self' and a nonce, without data hosts", () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.custombackend.com/v1')
+    const scriptDirective = directive('script-src').trim()
+    expect(scriptDirective).toMatch(/^script-src 'self' 'nonce-[^']+'$/)
+    expect(scriptDirective).not.toContain('api.custombackend.com')
+    expect(scriptDirective).not.toContain('horizon')
+    expect(scriptDirective).not.toContain('soroban')
+    expect(scriptDirective).not.toContain('rpc')
+  })
+
+  it('does not allow any wss: source in connect-src', () => {
+    expect(connectSrc()).not.toContain('wss:')
+  })
+
+  it('emits explicit style-src, img-src and font-src directives', () => {
+    expect(directive('style-src').trim()).toBe(
+      "style-src 'self' 'unsafe-inline'"
+    )
+    expect(directive('img-src').trim()).toBe("img-src 'self' data:")
+    expect(directive('font-src').trim()).toBe("font-src 'self'")
+  })
 })

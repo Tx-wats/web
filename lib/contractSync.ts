@@ -23,6 +23,10 @@ import {
   CONTRACT_SYNC_CURSOR_KEY,
   IDEMPOTENCY_KEY,
 } from '@/lib/storageKeys'
+import {
+  parseWebhookSecretPrevious,
+  parseWebhookSecretPreviousExpiresAt,
+} from '@/types'
 
 export type SyncState = 'synced' | 'error' | 'conflict' | 'paused'
 export interface SyncStatus {
@@ -416,15 +420,42 @@ export interface SyncResult {
   error?: string
 }
 
+/** Guards against requesting persistence more than once per page load. */
+let persistenceRequested = false
+
+/**
+ * Ask the browser not to evict our storage under disk pressure (#372).
+ * Best-effort and fire-and-forget: unsupported browsers (e.g. Safari) and
+ * denied requests are not treated as errors.
+ */
+function requestPersistentStorageOnce(): void {
+  if (persistenceRequested) return
+  persistenceRequested = true
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return
+  void navigator.storage.persist().catch(() => {
+    // best-effort; ignore failures
+  })
+}
+
 /** Save locally (cache) and push to the API when configured. Never throws. */
 export async function syncSaveContract(
   contract: WatchedContract,
   isNew: boolean
 ): Promise<SyncResult> {
-  const localSaved = saveContract(contract)
+  let localSaved: boolean
+  try {
+    localSaved = saveContract(contract)
+  } catch (err) {
+    return {
+      ok: false,
+      localSaved: false,
+      error: err instanceof Error ? err.message : 'Could not save contract',
+    }
+  }
   if (!localSaved) {
     return { ok: false, localSaved: false, error: 'Storage full' }
   }
+  requestPersistentStorageOnce()
   if (!isApiConfigured()) return { ok: true, localSaved: true }
   // A create that never reached the API must still be sent as a create.
   const op =
@@ -464,7 +495,11 @@ export async function retryContractSync(id: string): Promise<SyncResult> {
   const contract = getContract(id) ?? entry?.contract
   if (!contract) return { ok: false, error: 'Contract not found' }
   queuePaused = false
-  return pushContract(entry?.op ?? 'update', contract, 0)
+  // Only default to 'update' if the server has previously confirmed this
+  // contract; otherwise it has never seen it and a PUT would 404 (#373).
+  const everSynced = getSyncStatuses()[id]?.state === 'synced'
+  const op = entry?.op ?? (everSynced ? 'update' : 'create')
+  return pushContract(op, contract, 0)
 }
 
 /** Conflict resolution choice for a contract (#652). */
@@ -593,11 +628,52 @@ function setContractSyncCursor(cursor: ContractSyncCursor | null) {
 }
 
 /**
+ * Normalize the previous-secret rotation fields on a contract (#613).
+ * Both fields are validated with the shared parsers; when the expiry has
+ * passed (or is missing while a previous secret is present) both are dropped
+ * so an ongoing rotation is not kept alive past its window.
+ */
+function normalizePreviousSecret(c: WatchedContract): WatchedContract {
+  const previous = parseWebhookSecretPrevious(
+    (c as { webhook_secret_previous?: unknown }).webhook_secret_previous
+  )
+  const expiresAt = parseWebhookSecretPreviousExpiresAt(
+    (c as { webhook_secret_previous_expires_at?: unknown })
+      .webhook_secret_previous_expires_at
+  )
+  const expired = expiresAt === undefined || expiresAt <= Date.now()
+  if (!previous || expired) {
+    const { webhook_secret_previous: _p, webhook_secret_previous_expires_at: _e, ...rest } = c as WatchedContract & {
+      webhook_secret_previous?: unknown
+      webhook_secret_previous_expires_at?: unknown
+    }
+    return rest as WatchedContract
+  }
+  return {
+    ...c,
+    webhook_secret_previous: previous,
+    webhook_secret_previous_expires_at: expiresAt,
+  }
+}
+
+/**
  * With an API configured, the API is the source of truth: replace the local
- * cache with its list, preserving server timestamps. Contracts that exist only
- * locally (e.g. created while offline) are kept and marked as pending upload
- * rather than deleted, so their alert history is not lost. On failure the
- * cache is kept and the error returned.
+ * cache with its list, preserving server timestamps.
+ *
+ * Local-only contracts (not present in the server's list) are handled
+ * depending on whether the server has ever confirmed them (#373, #374):
+ * - Never confirmed (e.g. created offline, still "Pending upload"): kept,
+ *   and enqueued as a `create` operation so the next sync retry actually
+ *   uploads them instead of sitting in the queue forever.
+ * - Previously confirmed synced: the server no longer has it, which means
+ *   it was deleted elsewhere (another device, or directly via the core).
+ *   It is removed from the local cache so it does not live on forever as a
+ *   permanent "Sync failed" entry; its id is returned in `removedRemotely`
+ *   so the caller can tell the user what was removed.
+ *
+ * Contracts with a queued local edit keep that local version instead of
+ * being overwritten by the server copy (#650). On failure the cache is kept
+ * and the error returned.
  *
  * The list is fetched in pages (`limit`/`cursor`). Each page is merged into
  * the local cache as it arrives and the resume cursor is persisted, so an
@@ -607,14 +683,21 @@ function setContractSyncCursor(cursor: ContractSyncCursor | null) {
 export async function refreshContracts(): Promise<{
   contracts: WatchedContract[]
   error?: string
+  removedRemotely?: WatchedContract[]
 }> {
-  if (!isApiConfigured()) return { contracts: getContracts() }
+  if (!isApiConfigured()) {
+    return { contracts: getContracts().map(normalizePreviousSecret) }
+  }
 
   const saved = getContractSyncCursor()
   const fetched: WatchedContract[] = []
   const fetchedIds = new Set<string>(saved?.ids ?? [])
   let cursor: string | null | undefined = saved?.cursor ?? undefined
   let pages = 0
+
+  // Snapshot of sync status before this refresh overwrites it, so we can
+  // tell which local-only contracts were previously confirmed by the server.
+  const statusesBefore = getSyncStatuses()
 
   try {
     for (;;) {
@@ -637,8 +720,8 @@ export async function refreshContracts(): Promise<{
       // Merge this page into the local cache immediately.
       const local = getContracts()
       const merged = new Map<string, WatchedContract>()
-      for (const c of local) merged.set(c.id, c)
-      for (const c of fetched) merged.set(c.id, c)
+      for (const c of local) merged.set(c.id, normalizePreviousSecret(c))
+      for (const c of fetched) merged.set(c.id, normalizePreviousSecret(c))
       replaceContracts([...merged.values()])
       items.forEach((c) => {
         setStatus(c.id, { state: 'synced', at: Date.now() })
@@ -653,17 +736,80 @@ export async function refreshContracts(): Promise<{
     const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
     replaceContracts([...fetched, ...localOnly])
     fetched.forEach((c) => {
+    const queue = getSyncQueue()
+    const local = getContracts()
+    const localById = new Map(local.map((c) => [c.id, c]))
+    const remoteIds = new Set(fetched.map((c) => c.id))
+    const localOnly = local.filter((c) => !remoteIds.has(c.id))
+
+    // Keep the local version of any remote contract with a queued change so
+    // an unsent offline edit is not replaced by the server copy (#650).
+    const remoteIds = new Set(fetched.map((c) => c.id))
+    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
+    const queue = getSyncQueue()
+    const localById = new Map(getContracts().map((c) => [c.id, c]))
+    // Keep the local version of any contract with a queued change so an
+    // unsent offline edit is not replaced by the server copy (#650).
+    const merged = fetched.map((c) => {
+      const pending = queue[c.id]
+      const chosen = pending ? (localById.get(c.id) ?? pending.contract) : c
+      return normalizePreviousSecret(chosen)
+    })
+
+    const neverConfirmed: WatchedContract[] = []
+    const removedRemotely: WatchedContract[] = []
+    for (const c of localOnly) {
+      if (statusesBefore[c.id]?.state === 'synced') {
+        // Confirmed by the server before, now missing: deleted elsewhere.
+        removedRemotely.push(c)
+      } else {
+        neverConfirmed.push(c)
+      }
+    }
+
+    replaceContracts([...merged, ...neverConfirmed])
+
+    replaceContracts([
+      ...merged,
+      ...localOnly.map((c) => normalizePreviousSecret(c)),
+    ])
+    fetched.forEach((c) => {
+      if (queue[c.id]) {
+        setStatus(c.id, { state: 'error', error: 'Pending sync', at: Date.now() })
+        return
+      }
       setStatus(c.id, { state: 'synced', at: Date.now() })
     })
-    localOnly.forEach((c) => {
-      setStatus(c.id, {
-        state: 'error',
-        error: 'Pending upload',
-        at: Date.now(),
+
+    neverConfirmed.forEach((c) => {
+      setStatus(c.id, { state: 'error', error: 'Pending upload', at: Date.now() })
+      // Enqueue as `create`, not `update` — the server has never seen this
+      // contract, so retrying must POST rather than PUT (#373).
+      if (!queue[c.id]) {
+        updateQueue((q) => {
+          q[c.id] = {
+            op: 'create',
+            contract: c,
+            attempts: 0,
+            nextAttemptAt: Date.now(),
+          }
+        })
+      }
+    })
+
+    removedRemotely.forEach((c) => {
+      setStatus(c.id, null)
+      clearIdempotencyKey(c.id)
+      updateQueue((q) => {
+        delete q[c.id]
       })
     })
+
     setContractSyncCursor(null)
-    return { contracts: getContracts() }
+    return {
+      contracts: getContracts(),
+      removedRemotely: removedRemotely.length ? removedRemotely : undefined,
+    }
   } catch (e) {
     // Keep the saved cursor so the next refresh resumes from here.
     return { contracts: getContracts(), error: errMsg(e) }
