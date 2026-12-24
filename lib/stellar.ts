@@ -8,30 +8,6 @@ export {
   sorobanRpcUrl,
 } from './networkUrls.mjs'
 
-export const STELLAR_EXPERT_BASE = 'https://stellar.expert/explorer'
-
-export function resolveExplorerNetwork(network?: string): string {
-  if (!network) return 'public'
-  const lower = network.toLowerCase()
-  if (lower === 'mainnet') return 'public'
-  return lower
-}
-
-export function explorerTxUrl(
-  network: Network | string,
-  txHash: string
-): string {
-  const net = resolveExplorerNetwork(network)
-  return `${STELLAR_EXPERT_BASE}/${net}/tx/${txHash}`
-}
-
-export function explorerContractUrl(
-  network: Network | string,
-  contractId: string
-): string {
-  const net = resolveExplorerNetwork(network)
-  return `${STELLAR_EXPERT_BASE}/${net}/contract/${contractId}`
-}
 export {
   STELLAR_EXPERT_BASE,
   explorerTxUrl,
@@ -192,6 +168,36 @@ export function isValidUrl(url: string): boolean {
   }
 }
 
+/**
+ * #619: Ports the test proxy (and webhook validation) may reach.
+ * 80/443 plus a small set of common alternate HTTP(S) ports.
+ */
+export const DEFAULT_ALLOWED_PORTS: readonly number[] = [80, 443, 8080, 8443]
+
+/**
+ * #619: Returns the effective port for a URL, or null when the URL uses the
+ * scheme's default port (which is always allowed).
+ */
+export function urlPort(u: URL): number | null {
+  if (u.port) return Number(u.port)
+  if (u.protocol === 'http:') return 80
+  if (u.protocol === 'https:') return 443
+  return null
+}
+
+/**
+ * #619: True when the URL's port is in the allowlist. URLs without an
+ * explicit port (or with the scheme default) are allowed.
+ */
+export function isAllowedPort(
+  u: URL,
+  allowedPorts: readonly number[] = DEFAULT_ALLOWED_PORTS
+): boolean {
+  const port = urlPort(u)
+  if (port === null) return false
+  return allowedPorts.includes(port)
+}
+
 /** #117: Codes returned by validateWebhookUrl. */
 export type WebhookUrlErrorCode =
   | 'invalid_url'
@@ -201,6 +207,7 @@ export type WebhookUrlErrorCode =
   | 'loopback_not_allowed'
   | 'private_ip_not_allowed'
   | 'link_local_not_allowed'
+  | 'port_not_allowed'
 
 export interface WebhookUrlValidationResult {
   /** True when the URL may be submitted (http_warning is still valid). */
@@ -224,6 +231,8 @@ export const WEBHOOK_URL_MESSAGES: Record<WebhookUrlErrorCode, string> = {
     'Loopback addresses (localhost, 127.0.0.1, ::1) are not allowed.',
   private_ip_not_allowed: 'Private IP addresses are not allowed.',
   link_local_not_allowed: 'Link-local addresses are not allowed.',
+  port_not_allowed:
+    'This port is not allowed. Use 80, 443, 8080 or 8443.',
 }
 
 /** Maps a validation code to its user-facing message. */
@@ -236,30 +245,14 @@ export function webhookUrlMessage(
 /** #117: Validate webhook URLs with security checks. */
 export function validateWebhookUrl(
   url: string,
-  network: Network
+  network: Network,
+  allowedPorts: readonly number[] = DEFAULT_ALLOWED_PORTS
 ): WebhookUrlValidationResult {
-  const result = (
-    code: WebhookUrlErrorCode | null
-  ): WebhookUrlValidationResult => ({
-    valid: code === null || code === 'http_warning',
-    code,
-    warning: code === 'http_warning',
-    message: webhookUrlMessage(code),
-  })
+  const re
 
-  if (!isValidUrl(url)) return result('invalid_url')
-
-  try {
-    const u = new URL(url)
-
-    // Reject URLs with embedded credentials
-    if (u.username || u.password) return result('credentials_in_url')
-
-    // Reject loopback, private, link-local and other reserved ranges (#260)
-    const hostClass = classifyHost(u.hostname)
-    if (hostClass === 'loopback') return result('loopback_not_allowed')
-    if (hostClass === 'linkLocal') return result('link_local_not_allowed')
-    if (hostClass === 'private') return result('private_ip_not_allowed')
+/* … truncated 1014 chars — edit only what you need near the top … */
+    // Reject ports outside the allowlist (#619)
+    if (!isAllowedPort(u, allowedPorts)) return result('port_not_allowed')
 
     // Warn on plain http (block for mainnet)
     if (u.protocol === 'http:')

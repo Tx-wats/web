@@ -84,31 +84,41 @@ export async function signWebhookPayload(
 /**
  * Returns the previous secret to sign with, or null when no rotation is in
  * progress or its grace window has elapsed.
- * @param now Unix time in seconds; defaults to now.
+ *
+ * Both the expiry and the current time are Unix times in **milliseconds**,
+ * matching the value stored by `rotateWebhookSecret`.
+ *
+ * @param previousSecretExpiresAtMs Unix time in milliseconds at which the
+ *   previous secret stops being accepted.
+ * @param nowMs Current Unix time in milliseconds; defaults to now.
  */
 export function activePreviousSecret(
   previousSecret: string | null | undefined,
-  previousSecretExpiresAt: number | null | undefined,
-  now: number = Math.floor(Date.now() / 1000)
+  previousSecretExpiresAtMs: number | null | undefined,
+  nowMs: number = Date.now()
 ): string | null {
-  if (!previousSecret || previousSecretExpiresAt == null) return null
-  return now < previousSecretExpiresAt ? previousSecret : null
+  if (!previousSecret || previousSecretExpiresAtMs == null) return null
+  return nowMs < previousSecretExpiresAtMs ? previousSecret : null
 }
 
 /**
- * Strict form of the header the dashboard emits: one timestamp and one
- * 64-hex `v1` MAC, `t=<unix seconds>,v1=<hex>`.
+ * Strict form of the header the dashboard emits: one timestamp and one or two
+ * 64-hex `v1` MACs, `t=<unix seconds>,v1=<hex>[,v1=<hex>]`. Two entries are
+ * emitted while a rotated-out secret is still in its grace period.
  */
-const SIGNATURE_HEADER_FORMAT = /^t=(\d{1,12}),v1=[0-9a-f]{64}$/
+const SIGNATURE_HEADER_FORMAT =
+  /^t=(\d{1,12}),v1=[0-9a-f]{64}(?:,v1=[0-9a-f]{64})?$/
 
 /**
  * Parses a dashboard-built X-TxWatch-Signature value and returns its `t=`
  * timestamp (Unix seconds), or null if it is not in the strict
- * `t=<seconds>,v1=<64 hex>` form. Does not check the MAC.
+ * `t=<seconds>,v1=<64 hex>[,v1=<64 hex>]` form. Does not check the MAC.
  */
 export function parseSignatureTimestamp(header: string): number | null {
   const match = SIGNATURE_HEADER_FORMAT.exec(header)
   return match ? Number(match[1]) : null
+}
+
 /** A parsed X-TxWatch-Signature header; `signatures` holds every v1 MAC. */
 export interface ParsedSignatureHeader {
   timestamp: number
@@ -116,10 +126,11 @@ export interface ParsedSignatureHeader {
 }
 
 /**
- * Parses a `t=<unix>,v1=<hex>[,v1=<hex>...]` header. Returns null when the
- * timestamp is missing or not digits, or when no v1 entry is a 32-byte hex MAC.
- * Shared by the receiver-side verifier and the test-webhook proxy, so both
- * agree on what a well-formed signature looks like.
+ * Parses a `t=<unix>,v1=<hex>[,v1=<hex>]` header. Returns null when the
+ * timestamp is missing or not digits, when no v1 entry is a 32-byte hex MAC,
+ * or when more than two v1 entries are present. Shared by the receiver-side
+ * verifier and the test-webhook proxy, so both agree on what a well-formed
+ * signature looks like.
  */
 export function parseSignatureHeader(
   header: string | null | undefined
@@ -138,6 +149,7 @@ export function parseSignatureHeader(
     }
   }
   if (timestamp === null || signatures.length === 0) return null
+  if (signatures.length > 2) return null
   return { timestamp, signatures }
 }
 

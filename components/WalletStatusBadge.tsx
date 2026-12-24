@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { subscribeWallet } from '@/lib/walletEvents'
-import { readFreighterConnection } from '@/lib/freighter'
+import { mapFreighterNetwork, readFreighterConnection } from '@/lib/freighter'
 import NetworkBadge from '@/components/NetworkBadge'
 import { Network } from '@/types'
 
@@ -14,19 +14,9 @@ import { Network } from '@/types'
 export type WalletStatus =
   'checking' | 'connected' | 'disconnected' | 'unavailable'
 
-/**
- * Maps a raw Freighter network id to the app's `Network`. `PUBLIC` is
- * Freighter's name for mainnet, which is not obvious to new users.
- */
-const FREIGHTER_NETWORK_MAP: Record<string, Network> = {
-  PUBLIC: 'mainnet',
-  TESTNET: 'testnet',
-  FUTURENET: 'futurenet',
-}
-
 function resolveNetwork(id: string | null | undefined): Network | null {
   if (!id) return null
-  return FREIGHTER_NETWORK_MAP[id.toUpperCase()] ?? null
+  return mapFreighterNetwork(id)
 }
 
 export default function WalletStatusBadge() {
@@ -38,7 +28,6 @@ export default function WalletStatusBadge() {
 
     // One probe on mount; afterwards the app-level watcher publishes every
     // connect/disconnect/network change through the wallet event bus.
-    // Probe the extension once on mount to learn the current connection.
     readFreighterConnection()
       .then((connection) => {
         if (cancelled) return
@@ -56,12 +45,6 @@ export default function WalletStatusBadge() {
         if (!cancelled) setStatus('disconnected')
       })
 
-    // The probe above only covers this mount. A connect, disconnect or
-    // network switch triggered anywhere else in the app arrives on the
-    // event bus.
-    const unsubscribe = subscribeWallet((publicKey, network) => {
-      setStatus(publicKey ? 'connected' : 'disconnected')
-      setNetworkId(network ?? null)
     // The probe above only covers this mount. A connect or disconnect
     // triggered anywhere else in the app arrives on the event bus, which
     // only carries the public key, so a disconnect also clears the network.

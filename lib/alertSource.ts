@@ -112,6 +112,8 @@ export function validateAlertPayload(entry: unknown): AlertPayload | string {
   }
   if (a.amount !== undefined && typeof a.amount !== 'number')
     return 'amount must be a number'
+  if (a.asset !== undefined && typeof a.asset !== 'string')
+    return 'asset must be a string'
   if (a.is_test !== undefined && typeof a.is_test !== 'boolean')
     return 'is_test must be a boolean'
   return entry as AlertPayload
@@ -239,96 +241,4 @@ export async function syncAlerts(
     cursor = page.nextCursor
   }
 
-  return added.sort((a, b) => a.timestamp - b.timestamp)
-}
-
-export interface AlertPollHandlers {
-  onSync?: (fresh: AlertPayload[], at: number) => void
-  onError?: (error: unknown) => void
-}
-
-/**
- * Delay before the next poll: the base interval after a success, doubled per
- * consecutive failure (capped), and never sooner than a 429/503 Retry-After.
- */
-export function nextPollDelay(
-  intervalMs: number,
-  failures: number,
-  error?: unknown
-): number {
-  if (failures === 0) return intervalMs
-  const backoff = Math.min(
-    intervalMs * 2 ** failures,
-    ALERT_POLL_MAX_INTERVAL_MS
-  )
-  const { status, retryAfterMs } = (error ?? {}) as Partial<ApiError>
-  if ((status === 429 || status === 503) && retryAfterMs !== undefined) {
-    return Math.max(backoff, retryAfterMs)
-  }
-  return backoff
-}
-
-/**
- * Poll syncAlerts on an interval, only while the page is visible.
- * Runs once immediately and backs off after consecutive failures.
- * Returns a stop function.
- */
-export function startAlertPolling(
-  contractId: string,
-  network: Network | string,
-  { onSync, onError }: AlertPollHandlers = {},
-  intervalMs = ALERT_POLL_INTERVAL_MS
-): () => void {
-  let stopped = false
-  let running = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let inFlight = false
-  let failures = 0
-  let delay = intervalMs
-
-  const schedule = () => {
-    if (stopped || !running || timer || inFlight) return
-    timer = setTimeout(tick, delay)
-  }
-  const tick = async () => {
-    timer = undefined
-    if (stopped || inFlight) return
-    inFlight = true
-    try {
-      const fresh = await syncAlerts(contractId, network)
-      failures = 0
-      delay = nextPollDelay(intervalMs, failures)
-      if (!stopped) onSync?.(fresh, Date.now())
-    } catch (e) {
-      failures += 1
-      delay = nextPollDelay(intervalMs, failures, e)
-      if (!stopped) onError?.(e)
-    } finally {
-      inFlight = false
-      schedule()
-    }
-  }
-  const visible = () =>
-    typeof document === 'undefined' || document.visibilityState !== 'hidden'
-  const start = () => {
-    if (running) return
-    running = true
-    if (!inFlight) void tick()
-  }
-  const pause = () => {
-    running = false
-    if (timer) clearTimeout(timer)
-    timer = undefined
-  }
-  const onVisibility = () => (visible() ? start() : pause())
-
-  if (visible()) start()
-  if (typeof document !== 'undefined')
-    document.addEventListener('visibilitychange', onVisibility)
-  return () => {
-    stopped = true
-    pause()
-    if (typeof document !== 'undefined')
-      document.removeEventListener('visibilitychange', onVisibility)
-  }
-}
+  return added.sort((a, b) => a.timest

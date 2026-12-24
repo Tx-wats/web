@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import nextConfig from '../next.config.mjs'
 
-function connectSrc(policy: string | undefined): string {
+function directive(policy: string | undefined, name: string): string {
   return (
     policy
       ?.split(';')
-      .find((directive) => directive.trim().startsWith('connect-src')) ?? ''
+      .find((part) => part.trim().startsWith(`${name} `)) ?? ''
   )
+}
+
+function connectSrc(policy: string | undefined): string {
+  return directive(policy, 'connect-src')
 }
 
 describe('Content-Security-Policy connect-src', () => {
@@ -93,6 +97,60 @@ describe('Content-Security-Policy connect-src', () => {
     expect(policy).toContain("object-src 'none'")
     expect(policy).toContain("form-action 'self'")
     expect(policy).toContain("frame-ancestors 'none'")
+  })
+
+  it('restricts default-src to self and script-src to self plus nonce', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.example.com/api')
+    vi.stubEnv(
+      'NEXT_PUBLIC_HORIZON_URL_MAINNET',
+      'https://horizon.example.com'
+    )
+    vi.stubEnv(
+      'NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET',
+      'https://rpc.example.com'
+    )
+
+    const headers = await nextConfig.headers()
+    const policy = headers?.[0].headers.find(
+      (header) => header.key === 'Content-Security-Policy'
+    )?.value
+
+    expect(directive(policy, 'default-src').trim()).toBe("default-src 'self'")
+
+    const scriptSrc = directive(policy, 'script-src')
+    expect(scriptSrc).toContain("'self'")
+    expect(scriptSrc).toContain("'nonce-")
+    expect(scriptSrc).not.toContain('api.example.com')
+    expect(scriptSrc).not.toContain('horizon.example.com')
+    expect(scriptSrc).not.toContain('rpc.example.com')
+    expect(scriptSrc).not.toContain('http://localhost')
+  })
+
+  it('does not allow wss: in connect-src', async () => {
+    const headers = await nextConfig.headers()
+    const policy = headers?.[0].headers.find(
+      (header) => header.key === 'Content-Security-Policy'
+    )?.value
+
+    expect(connectSrc(policy)).not.toContain('wss:')
+  })
+
+  it('allows inline styles, data: images and self fonts', async () => {
+    const headers = await nextConfig.headers()
+    const policy = headers?.[0].headers.find(
+      (header) => header.key === 'Content-Security-Policy'
+    )?.value
+
+    const styleSrc = directive(policy, 'style-src')
+    expect(styleSrc).toContain("'self'")
+    expect(styleSrc).toContain("'unsafe-inline'")
+
+    const imgSrc = directive(policy, 'img-src')
+    expect(imgSrc).toContain("'self'")
+    expect(imgSrc).toContain('data:')
+
+    const fontSrc = directive(policy, 'font-src')
+    expect(fontSrc).toContain("'self'")
   })
 
   it('omits API origin when NEXT_PUBLIC_API_URL is unset or blank', async () => {

@@ -21,6 +21,10 @@ import {
   SYNC_STATUS_KEY,
   CONTRACT_SYNC_CURSOR_KEY,
 } from '@/lib/storageKeys'
+import {
+  parseWebhookSecretPrevious,
+  parseWebhookSecretPreviousExpiresAt,
+} from '@/types'
 
 export type SyncState = 'synced' | 'error' | 'conflict' | 'paused'
 export interface SyncStatus {
@@ -431,7 +435,16 @@ export async function syncSaveContract(
   contract: WatchedContract,
   isNew: boolean
 ): Promise<SyncResult> {
-  const localSaved = saveContract(contract)
+  let localSaved: boolean
+  try {
+    localSaved = saveContract(contract)
+  } catch (err) {
+    return {
+      ok: false,
+      localSaved: false,
+      error: err instanceof Error ? err.message : 'Could not save contract',
+    }
+  }
   if (!localSaved) {
     return { ok: false, localSaved: false, error: 'Storage full' }
   }
@@ -608,6 +621,35 @@ function setContractSyncCursor(cursor: ContractSyncCursor | null) {
 }
 
 /**
+ * Normalize the previous-secret rotation fields on a contract (#613).
+ * Both fields are validated with the shared parsers; when the expiry has
+ * passed (or is missing while a previous secret is present) both are dropped
+ * so an ongoing rotation is not kept alive past its window.
+ */
+function normalizePreviousSecret(c: WatchedContract): WatchedContract {
+  const previous = parseWebhookSecretPrevious(
+    (c as { webhook_secret_previous?: unknown }).webhook_secret_previous
+  )
+  const expiresAt = parseWebhookSecretPreviousExpiresAt(
+    (c as { webhook_secret_previous_expires_at?: unknown })
+      .webhook_secret_previous_expires_at
+  )
+  const expired = expiresAt === undefined || expiresAt <= Date.now()
+  if (!previous || expired) {
+    const { webhook_secret_previous: _p, webhook_secret_previous_expires_at: _e, ...rest } = c as WatchedContract & {
+      webhook_secret_previous?: unknown
+      webhook_secret_previous_expires_at?: unknown
+    }
+    return rest as WatchedContract
+  }
+  return {
+    ...c,
+    webhook_secret_previous: previous,
+    webhook_secret_previous_expires_at: expiresAt,
+  }
+}
+
+/**
  * With an API configured, the API is the source of truth: replace the local
  * cache with its list, preserving server timestamps.
  *
@@ -636,7 +678,9 @@ export async function refreshContracts(): Promise<{
   error?: string
   removedRemotely?: WatchedContract[]
 }> {
-  if (!isApiConfigured()) return { contracts: getContracts() }
+  if (!isApiConfigured()) {
+    return { contracts: getContracts().map(normalizePreviousSecret) }
+  }
 
   const saved = getContractSyncCursor()
   const fetched: WatchedContract[] = []
@@ -666,6 +710,15 @@ export async function refreshContracts(): Promise<{
         cursor: page.nextCursor ?? null,
         ids: [...fetchedIds],
       })
+      // Merge this page into the local cache immediately.
+      const local = getContracts()
+      const merged = new Map<string, WatchedContract>()
+      for (const c of local) merged.set(c.id, normalizePreviousSecret(c))
+      for (const c of fetched) merged.set(c.id, normalizePreviousSecret(c))
+      replaceContracts([...merged.values()])
+      items.forEach((c) => {
+        setStatus(c.id, { state: 'synced', at: Date.now() })
+      })
 
       pages += 1
       if (!page.nextCursor || pages >= CONTRACTS_MAX_PAGES) break
@@ -680,10 +733,16 @@ export async function refreshContracts(): Promise<{
 
     // Keep the local version of any remote contract with a queued change so
     // an unsent offline edit is not replaced by the server copy (#650).
+    const remoteIds = new Set(fetched.map((c) => c.id))
+    const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
+    const queue = getSyncQueue()
+    const localById = new Map(getContracts().map((c) => [c.id, c]))
+    // Keep the local version of any contract with a queued change so an
+    // unsent offline edit is not replaced by the server copy (#650).
     const merged = fetched.map((c) => {
       const pending = queue[c.id]
-      if (!pending) return c
-      return localById.get(c.id) ?? pending.contract
+      const chosen = pending ? (localById.get(c.id) ?? pending.contract) : c
+      return normalizePreviousSecret(chosen)
     })
 
     const neverConfirmed: WatchedContract[] = []
@@ -699,6 +758,10 @@ export async function refreshContracts(): Promise<{
 
     replaceContracts([...merged, ...neverConfirmed])
 
+    replaceContracts([
+      ...merged,
+      ...localOnly.map((c) => normalizePreviousSecret(c)),
+    ])
     fetched.forEach((c) => {
       if (queue[c.id]) {
         setStatus(c.id, { state: 'error', error: 'Pending sync', at: Date.now() })

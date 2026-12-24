@@ -22,9 +22,11 @@ vi.mock('node:dns', () => ({
 
 import {
   BlockedAddressError,
+  BlockedPortError,
   deliverWebhook,
   describeDeliveryError,
   GENERIC_DELIVERY_ERROR,
+  isAllowedPort,
   redirectTarget,
   resolvePublicAddresses,
   vettedLookup,
@@ -108,6 +110,41 @@ describe('deliverWebhook', () => {
       )
     ).rejects.toBeInstanceOf(BlockedAddressError)
   })
+
+  it.each([
+    'http://public.example:25/hook',
+    'http://public.example:6379/hook',
+    'https://public.example:22/hook',
+    'http://public.example:1/hook',
+  ])('refuses the blocked port in %s', async (url) => {
+    await expect(
+      deliverWebhook(new URL(url), '{}', {}, 1000)
+    ).rejects.toBeInstanceOf(BlockedPortError)
+  })
+
+  it.each([
+    'http://public.example/hook',
+    'https://public.example/hook',
+    'http://public.example:8080/hook',
+    'https://public.example:8443/hook',
+  ])('accepts the allowed port in %s', async (url) => {
+    // The connection itself is not made in this test; only the port check
+    // must not reject the URL.
+    const error = await deliverWebhook(new URL(url), '{}', {}, 1).catch(
+      (e: unknown) => e
+    )
+    expect(error).not.toBeInstanceOf(BlockedPortError)
+  })
+})
+
+describe('isAllowedPort', () => {
+  it.each([80, 443, 8080, 8443])('allows %i', (port) => {
+    expect(isAllowedPort(port)).toBe(true)
+  })
+
+  it.each([1, 22, 25, 53, 3306, 6379, 9000, 65535])('blocks %i', (port) => {
+    expect(isAllowedPort(port)).toBe(false)
+  })
 })
 
 describe('createRateLimiter', () => {
@@ -170,6 +207,10 @@ describe('redirectTarget', () => {
       redirectTarget(`https://x.example/${'a'.repeat(3000)}`, base)
     ).toBeNull()
   })
+
+  it('returns null for a redirect to a blocked port', () => {
+    expect(redirectTarget('http://hooks.example.com:6379/x', base)).toBeNull()
+  })
 })
 
 describe('describeDeliveryError', () => {
@@ -211,6 +252,14 @@ describe('describeDeliveryError', () => {
     expect(described.message).toMatch(expected)
     expect(described.message).not.toContain('203.0.113.5')
     expect(described.message).not.toContain(message)
+  })
+
+  it('maps a blocked port to a fixed message', () => {
+    const described = describeDeliveryError(
+      new BlockedPortError(6379)
+    )
+    expect(described.message).toMatch(/port/i)
+    expect(described.message).not.toContain('6379')
   })
 
   it.each([
