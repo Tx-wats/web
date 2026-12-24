@@ -4,6 +4,8 @@ import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
+import StorageUsageMeter from '@/components/StorageUsageMeter'
+import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
 import {
@@ -23,6 +25,7 @@ export default function SettingsPage() {
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
   useEffect(() => {
@@ -167,6 +170,7 @@ export default function SettingsPage() {
       </section>
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Data Management</h2>
+        <StorageUsageMeter />
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
