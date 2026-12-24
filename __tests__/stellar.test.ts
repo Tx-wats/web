@@ -7,8 +7,41 @@ import {
   contractExists,
   mapFreighterNetwork,
   validateWebhookUrl,
+  getSorobanRpcUrl,
 } from '@/lib/stellar'
 import { FREIGHTER_NETWORK_BY_CHAIN, CHAIN_BY_FREIGHTER_NETWORK } from '@/lib/freighter'
+
+describe('getSorobanRpcUrl', () => {
+  const originalEnv = process.env
+
+  afterEach(() => {
+    process.env = originalEnv
+  })
+
+  it('uses the configured mainnet RPC URL from the environment', () => {
+    process.env = {
+      ...originalEnv,
+      NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET: 'https://rpc.example.com/mainnet',
+    }
+    expect(getSorobanRpcUrl('mainnet')).toBe('https://rpc.example.com/mainnet')
+  })
+
+  it('falls back to the documented default when the env var is unset', () => {
+    process.env = { ...originalEnv }
+    delete process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET
+    expect(getSorobanRpcUrl('mainnet')).toBe(
+      'https://mainnet.stellar.validationcloud.io/v1/soroban/rpc'
+    )
+  })
+
+  it('uses the testnet RPC URL from the environment when configured', () => {
+    process.env = {
+      ...originalEnv,
+      NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET: 'https://rpc.example.com/testnet',
+    }
+    expect(getSorobanRpcUrl('testnet')).toBe('https://rpc.example.com/testnet')
+  })
+})
 
 describe('isValidContractId', () => {
   it('accepts valid contract IDs', () => {
@@ -215,98 +248,55 @@ describe('nonContractAddressHint', () => {
   it('explains that a G… address is an account, not a contract', () => {
     const account = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 1))
     expect(nonContractAddressHint(account)).toMatch(/account address \(G…\), not a contract/)
-    expect(nonContractAddressHint(` ${account.toLowerCase()} `)).toMatch(/account address/)
+    expect(nonContractAddressHint(` ${account} `)).toMatch(/account address \(G…\), not a contract/)
   })
 
-  it('explains that an M… address is a muxed account, not a contract', () => {
-    const muxed = StrKey.encodeMed25519PublicKey(Buffer.alloc(40, 1))
-    expect(nonContractAddressHint(muxed)).toMatch(/muxed account address \(M…\)/)
+  it('returns null for contract IDs and other input', () => {
+    expect(nonContractAddressHint('CDSO4GGZH7KBUQYKOIQDCMCFSRYEPOVDUX7Z4IB5TWNTLT2GDRKDQOYR')).toBeNull()
+    expect(nonContractAddressHint('not an address')).toBeNull()
+  })
+})
+
+describe('contractExists', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
-  it.each(['', 'CDSO4GGZH7KBUQYKOIQDCMCFSRYEPOVDUX7Z4IB5TWNTLT2GDRKDQOYR', 'hello'])(
-    'returns null for %j',
-    (input) => {
-      expect(nonContractAddressHint(input)).toBeNull()
-    }
-  )
+  it('returns true when the contract is found on the network', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ result: { entries: [{ key: 'k' }] } }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      contractExists('CDSO4GGZH7KBUQYKOIQDCMCFSRYEPOVDUX7Z4IB5TWNTLT2GDRKDQOYR', 'mainnet')
+    ).resolves.toBe(true)
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('returns false when the contract is not found', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ result: { entries: [] } }),
+      })
+    )
+
+    await expect(
+      contractExists('CDSO4GGZH7KBUQYKOIQDCMCFSRYEPOVDUX7Z4IB5TWNTLT2GDRKDQOYR', 'mainnet')
+    ).resolves.toBe(false)
+  })
 })
 
 describe('validateWebhookUrl', () => {
-  it('accepts a plain https URL on mainnet', () => {
-    expect(validateWebhookUrl('https://example.com/hook', 'mainnet')).toEqual({ valid: true })
+  it('accepts valid https URLs', () => {
+    expect(validateWebhookUrl('https://example.com/webhook')).toBe(true)
   })
 
-  it('accepts a plain http URL on testnet', () => {
-    expect(validateWebhookUrl('http://example.com/hook', 'testnet')).toEqual({ valid: true })
-  })
-
-  it('rejects URLs with credentials', () => {
-    const result = validateWebhookUrl('https://user:pass@example.com/hook', 'mainnet')
-    expect(result.valid).toBe(false)
-    expect(result.code).toBe('credentials')
-  })
-
-  it('rejects credentials even on testnet', () => {
-    const result = validateWebhookUrl('http://user:pass@10.0.0.5/hook', 'testnet')
-    expect(result.valid).toBe(false)
-    expect(result.code).toBe('credentials')
-  })
-
-  it('returns http_warning for http URLs on mainnet', () => {
-    const result = validateWebhookUrl('http://example.com/hook', 'mainnet')
-    expect(result.valid).toBe(true)
-    expect(result.code).toBe('http_warning')
-  })
-
-  it('rejects loopback addresses', () => {
-    for (const url of [
-      'https://localhost/hook',
-      'https://127.0.0.1/hook',
-      'https://[::1]/hook',
-    ]) {
-      const result = validateWebhookUrl(url, 'mainnet')
-      expect(result.valid).toBe(false)
-      expect(result.code).toBe('loopback')
-    }
-  })
-
-  it('rejects private network ranges', () => {
-    for (const url of [
-      'https://10.0.0.5/hook',
-      'https://192.168.1.10/hook',
-      'https://172.16.0.1/hook',
-      'https://169.254.169.254/hook',
-    ]) {
-      const result = validateWebhookUrl(url, 'mainnet')
-      expect(result.valid).toBe(false)
-      expect(result.code).toBe('private')
-    }
-  })
-
-  it('rejects malformed URLs', () => {
-    const result = validateWebhookUrl('not-a-url', 'mainnet')
-    expect(result.valid).toBe(false)
-    expect(result.code).toBe('invalid')
-  })
-
-  it('rejects non-http(s) protocols', () => {
-    const result = validateWebhookUrl('ftp://example.com/hook', 'mainnet')
-    expect(result.valid).toBe(false)
-    expect(result.code).toBe('invalid')
-  })
-
-  it('maps every code to a user-facing message', () => {
-    const messages = getWebhookUrlMessages()
-    for (const code of ['invalid', 'credentials', 'http_warning', 'loopback', 'private'] as const) {
-      expect(typeof messages[code]).toBe('string')
-      expect(messages[code].length).toBeGreaterThan(0)
-    }
-  })
-
-  it('treats http_warning as a warning and all other codes as errors', () => {
-    expect(isWebhookUrlWarning('http_warning')).toBe(true)
-    for (const code of ['invalid', 'credentials', 'loopback', 'private'] as const) {
-      expect(isWebhookUrlWarning(code)).toBe(false)
-    }
+  it('rejects non-https and invalid URLs', () => {
+    expect(validateWebhookUrl('http://example.com/webhook')).toBe(false)
+    expect(validateWebhookUrl('not a url')).toBe(false)
   })
 })

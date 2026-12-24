@@ -517,6 +517,8 @@ Please report vulnerabilities using the private process in [SECURITY.md](./SECUR
 
 ## Handsoff notes
 
+<!-- handsoff-issue-500 -->
+- #500: No real backend — entire app is localStorage-only
 <!-- handsoff-issue-336 -->
 - #336: `saveContract` Declares `const updated` Twice
 

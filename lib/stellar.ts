@@ -8,6 +8,46 @@ export {
   sorobanRpcUrl,
 } from './networkUrls.mjs'
 
+/**
+ * Default mainnet Soroban RPC endpoint used when no override is configured.
+ * Override via NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET (see .env.example).
+ */
+export const DEFAULT_MAINNET_SOROBAN_RPC_URL =
+  'https://mainnet.stellar.validationcloud.io/v1/soroban/rpc'
+
+/**
+ * Resolves the mainnet Soroban RPC URL from the environment, falling back to
+ * the documented default when unset (#502).
+ */
+export function mainnetSorobanRpcUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET?.trim()
+  return configured || DEFAULT_MAINNET_SOROBAN_RPC_URL
+}
+
+export const STELLAR_EXPERT_BASE = 'https://stellar.expert/explorer'
+
+export function resolveExplorerNetwork(network?: string): string {
+  if (!network) return 'public'
+  const lower = network.toLowerCase()
+  if (lower === 'mainnet') return 'public'
+  return lower
+}
+
+export function explorerTxUrl(
+  network: Network | string,
+  txHash: string
+): string {
+  const net = resolveExplorerNetwork(network)
+  return `${STELLAR_EXPERT_BASE}/${net}/tx/${txHash}`
+}
+
+export function explorerContractUrl(
+  network: Network | string,
+  contractId: string
+): string {
+  const net = resolveExplorerNetwork(network)
+  return `${STELLAR_EXPERT_BASE}/${net}/contract/${contractId}`
+}
 export {
   STELLAR_EXPERT_BASE,
   explorerTxUrl,
@@ -248,6 +288,7 @@ export function validateWebhookUrl(
   network: Network,
   allowedPorts: readonly number[] = DEFAULT_ALLOWED_PORTS
 ): WebhookUrlValidationResult {
+  const re
   const re
 
 /* … truncated 1014 chars — edit only what you need near the top … */

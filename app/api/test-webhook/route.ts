@@ -122,6 +122,17 @@ export async function POST(req: NextRequest) {
   if (
     typeof body !== 'string' ||
     !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
+  ) {
+    // Distinguish a stale/future payload so the user can check their clock.
+    const stale =
+      typeof body === 'string' &&
+      parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+        now,
+        maxSkewMs: Infinity,
+      })
+    if (stale) return fail(400, STALE_MESSAGE)
+    return fail(400, 'body must be a test payload built by the dashboard')
+  }
   // Signature computed in the browser over `body` (lib/webhookSignature).
   // The proxy cannot verify it (it has no secret), so it checks the shape
   // and freshness of the timestamp.
@@ -294,6 +305,8 @@ export async function POST(req: NextRequest) {
       ok: res.ok,
       status: res.status,
       durationMs,
+      ...(location ? { redirect: location } : {}),
+      ...(res.ok ? {} : { error: describeDeliveryError(res.status) }),
       ...(location ? { redirectTo: location } : {}),
       bodySnippet: res.bodySnippet,
       ...(signatureCount > 0 ? { signatureCount } : {}),
@@ -310,6 +323,7 @@ export async function POST(req: NextRequest) {
         ok: false,
         status: 502,
         durationMs,
+        error: describeDeliveryError(undefined, err),
         error: describeDeliveryError(err),
         status: 502,
         ok: false,
