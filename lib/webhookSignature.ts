@@ -102,19 +102,23 @@ export function activePreviousSecret(
 }
 
 /**
- * Strict form of the header the dashboard emits: one timestamp and one
- * 64-hex `v1` MAC, `t=<unix seconds>,v1=<hex>`.
+ * Strict form of the header the dashboard emits: one timestamp and one or two
+ * 64-hex `v1` MACs, `t=<unix seconds>,v1=<hex>[,v1=<hex>]`. Two entries are
+ * emitted while a rotated-out secret is still in its grace period.
  */
-const SIGNATURE_HEADER_FORMAT = /^t=(\d{1,12}),v1=[0-9a-f]{64}$/
+const SIGNATURE_HEADER_FORMAT =
+  /^t=(\d{1,12}),v1=[0-9a-f]{64}(?:,v1=[0-9a-f]{64})?$/
 
 /**
  * Parses a dashboard-built X-TxWatch-Signature value and returns its `t=`
  * timestamp (Unix seconds), or null if it is not in the strict
- * `t=<seconds>,v1=<64 hex>` form. Does not check the MAC.
+ * `t=<seconds>,v1=<64 hex>[,v1=<64 hex>]` form. Does not check the MAC.
  */
 export function parseSignatureTimestamp(header: string): number | null {
   const match = SIGNATURE_HEADER_FORMAT.exec(header)
   return match ? Number(match[1]) : null
+}
+
 /** A parsed X-TxWatch-Signature header; `signatures` holds every v1 MAC. */
 export interface ParsedSignatureHeader {
   timestamp: number
@@ -122,10 +126,11 @@ export interface ParsedSignatureHeader {
 }
 
 /**
- * Parses a `t=<unix>,v1=<hex>[,v1=<hex>...]` header. Returns null when the
- * timestamp is missing or not digits, or when no v1 entry is a 32-byte hex MAC.
- * Shared by the receiver-side verifier and the test-webhook proxy, so both
- * agree on what a well-formed signature looks like.
+ * Parses a `t=<unix>,v1=<hex>[,v1=<hex>]` header. Returns null when the
+ * timestamp is missing or not digits, when no v1 entry is a 32-byte hex MAC,
+ * or when more than two v1 entries are present. Shared by the receiver-side
+ * verifier and the test-webhook proxy, so both agree on what a well-formed
+ * signature looks like.
  */
 export function parseSignatureHeader(
   header: string | null | undefined
@@ -144,6 +149,7 @@ export function parseSignatureHeader(
     }
   }
   if (timestamp === null || signatures.length === 0) return null
+  if (signatures.length > 2) return null
   return { timestamp, signatures }
 }
 

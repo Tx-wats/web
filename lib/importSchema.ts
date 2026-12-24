@@ -1,6 +1,10 @@
 import type { AlertRule, Network, WatchedContract } from '@/types'
 import {
   isAlertRuleType,
+  isWebhookFormat,
+  parseAlertRule,
+  parseWebhookSecretPrevious,
+  parseWebhookSecretPreviousExpiresAt,
   isValidAlertAsset,
   isWebhookFormat,
   parseAlertRule,
@@ -412,6 +416,18 @@ export function validateContractEntry(
   }
   if (isWebhookFormat(e.webhook_format) && e.webhook_format !== 'json') {
     contract.webhook_format = e.webhook_format
+  }
+  const previousSecret = parseWebhookSecretPrevious(e.webhook_secret_previous)
+  const previousExpiresAt = parseWebhookSecretPreviousExpiresAt(
+    e.webhook_secret_previous_expires_at
+  )
+  if (
+    previousSecret !== undefined &&
+    previousExpiresAt !== undefined &&
+    previousExpiresAt > now
+  ) {
+    contract.webhook_secret_previous = previousSecret
+    contract.webhook_secret_previous_expires_at = previousExpiresAt
   }
   return contract
 }

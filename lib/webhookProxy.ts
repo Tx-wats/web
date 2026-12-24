@@ -219,6 +219,83 @@ export interface DeliveryResult {
   bodySnippet: string | null
 }
 
+/**
+ * Result of a test delivery from the dashboard (#612). `signatureCount` is 1
+ * when only the active secret signed the payload, or 2 when the previous
+ * secret was still in its rotation grace period and also signed it.
+ */
+export interface TestDeliveryResult extends DeliveryResult {
+  signatureCount: 1 | 2
+}
+
+export interface SendTestWebhookOptions {
+  /**
+   * Previous signing secret still inside its rotation grace period. When set,
+   * the payload is signed with both the active and previous secret so the
+   * user can confirm a receiver holding the old secret still verifies.
+   */
+  previousSecret?: string | null
+  /** Caller deadline shared with the DNS pre-check. */
+  signal?: AbortSignal
+  /** Per-request timeout in milliseconds. */
+  timeoutMs?: number
+}
+
+/** Default timeout for a test delivery. */
+export const DEFAULT_TEST_TIMEOUT_MS = 10_000
+
+/**
+ * Sign `body` with the active secret and, when given, the previous secret,
+ * returning the `Webhook-Signature` header value. The active signature comes
+ * first; the previous one is appended as a second `v1=` entry.
+ */
+export function buildSignatureHeader(
+  body: string,
+  activeSecret: string,
+  previousSecret?: string | null,
+  timestamp = Math.floor(Date.now() / 1000)
+): { header: string; signatureCount: 1 | 2 } {
+  const active = signWebhookPayload(body, activeSecret, timestamp)
+  const previous = previousSecret
+    ? signWebhookPayload(body, previousSecret, timestamp)
+    : null
+  return {
+    header: previous ? `${active},${previous}` : active,
+    signatureCount: previous ? 2 : 1,
+  }
+}
+
+/**
+ * Send a test webhook to `url` signed with the active secret and, when the
+ * contract is rotating, the previous secret too (#612). The active secret is
+ * never sent in the request body; only the previous secret is passed to the
+ * route so it can add a second signature.
+ */
+export async function sendTestWebhook(
+  url: URL,
+  body: string,
+  activeSecret: string,
+  options: SendTestWebhookOptions = {}
+): Promise<TestDeliveryResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
+  const { header, signatureCount } = buildSignatureHeader(
+    body,
+    activeSecret,
+    options.previousSecret
+  )
+  const result = await deliverWebhook(
+    url,
+    body,
+    {
+      'Content-Type': 'application/json',
+      'Webhook-Signature': header,
+    },
+    timeoutMs,
+    { signal: options.signal }
+  )
+  return { ...result, signatureCount }
+}
+
 /** Longest redirect target echoed back to the dashboard. */
 export const MAX_REDIRECT_TARGET_LENGTH = 2048
 

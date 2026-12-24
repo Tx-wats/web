@@ -50,6 +50,7 @@ import WebhookLog from '@/components/WebhookLog'
 import WebhookTestButton from '@/components/WebhookTestButton'
 import WebhookHeadersField from '@/components/WebhookHeadersField'
 import { maskWebhookHeaderValue } from '@/lib/webhookHeaders'
+import { activePreviousSecret } from '@/lib/webhookSignature'
 import RuleBuilder from '@/components/RuleBuilder'
 import CopyButton from '@/components/CopyButton'
 import NotificationToggle from '@/components/NotificationToggle'
@@ -111,6 +112,7 @@ export default function ContractDetailPage({
   // value can be detected and saved as a grace-period rotation.
   const [originalWebhookSecret, setOriginalWebhookSecret] = useState('')
   const [editedWebhookHeaders, setEditedWebhookHeaders] = useState<Record<string, string>>({})
+  const [editedWebhookHeadersValid, setEditedWebhookHeadersValid] = useState(true)
   const [editedWebhookFormat, setEditedWebhookFormat] = useState<WebhookFormat>('json')
   // Re-keys the header editor so it re-reads the stored headers on each open.
   const [metadataFormKey, setMetadataFormKey] = useState(0)
@@ -444,6 +446,7 @@ export default function ContractDetailPage({
     setEditedWebhookSecret(contract!.webhook_secret ?? '')
     setOriginalWebhookSecret(contract!.webhook_secret ?? '')
     setEditedWebhookHeaders(contract!.webhook_headers ?? {})
+    setEditedWebhookHeadersValid(true)
     setEditedWebhookFormat(contract!.webhook_format ?? 'json')
     setMetadataFormKey((key) => key + 1)
     setMetadataError(null)
@@ -471,6 +474,10 @@ export default function ContractDetailPage({
     }
     if (!trimmedWebhookUrl) {
       setMetadataError('Webhook URL is required')
+      return
+    }
+    if (!editedWebhookHeadersValid) {
+      setMetadataError('Fix the invalid webhook headers before saving')
       return
     }
 
@@ -926,6 +933,7 @@ export default function ContractDetailPage({
             idPrefix="edit-contract"
             headers={editedWebhookHeaders}
             onChange={setEditedWebhookHeaders}
+            onValidityChange={setEditedWebhookHeadersValid}
           />
 
           <NetworkEditField
@@ -987,6 +995,7 @@ export default function ContractDetailPage({
               network={editedNetwork}
               rule={testRule}
               secret={editedWebhookSecret}
+              previousSecret={activePreviousSecret(contract)}
               headers={editedWebhookHeaders}
               format={editedWebhookFormat}
             />
@@ -999,7 +1008,8 @@ export default function ContractDetailPage({
               </button>
               <button
                 onClick={saveMetadata}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+                disabled={!editedWebhookHeadersValid}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Save
               </button>
@@ -1273,6 +1283,7 @@ export default function ContractDetailPage({
           network={contract.network}
           rule={testRule}
           secret={contract.webhook_secret}
+          previousSecret={activePreviousSecret(contract)}
           headers={contract.webhook_headers}
           format={contract.webhook_format}
         />

@@ -21,6 +21,10 @@ import {
   SYNC_STATUS_KEY,
   CONTRACT_SYNC_CURSOR_KEY,
 } from '@/lib/storageKeys'
+import {
+  parseWebhookSecretPrevious,
+  parseWebhookSecretPreviousExpiresAt,
+} from '@/types'
 
 export type SyncState = 'synced' | 'error' | 'conflict' | 'paused'
 export interface SyncStatus {
@@ -707,6 +711,35 @@ function setContractSyncCursor(cursor: ContractSyncCursor | null) {
 }
 
 /**
+ * Normalize the previous-secret rotation fields on a contract (#613).
+ * Both fields are validated with the shared parsers; when the expiry has
+ * passed (or is missing while a previous secret is present) both are dropped
+ * so an ongoing rotation is not kept alive past its window.
+ */
+function normalizePreviousSecret(c: WatchedContract): WatchedContract {
+  const previous = parseWebhookSecretPrevious(
+    (c as { webhook_secret_previous?: unknown }).webhook_secret_previous
+  )
+  const expiresAt = parseWebhookSecretPreviousExpiresAt(
+    (c as { webhook_secret_previous_expires_at?: unknown })
+      .webhook_secret_previous_expires_at
+  )
+  const expired = expiresAt === undefined || expiresAt <= Date.now()
+  if (!previous || expired) {
+    const { webhook_secret_previous: _p, webhook_secret_previous_expires_at: _e, ...rest } = c as WatchedContract & {
+      webhook_secret_previous?: unknown
+      webhook_secret_previous_expires_at?: unknown
+    }
+    return rest as WatchedContract
+  }
+  return {
+    ...c,
+    webhook_secret_previous: previous,
+    webhook_secret_previous_expires_at: expiresAt,
+  }
+}
+
+/**
  * With an API configured, the API is the source of truth: replace the local
  * cache with its list, preserving server timestamps. Contracts that exist only
  * locally (e.g. created while offline) are kept and marked as pending upload
@@ -722,7 +755,9 @@ export async function refreshContracts(): Promise<{
   contracts: WatchedContract[]
   error?: string
 }> {
-  if (!isApiConfigured()) return { contracts: getContracts() }
+  if (!isApiConfigured()) {
+    return { contracts: getContracts().map(normalizePreviousSecret) }
+  }
 
   const saved = getContractSyncCursor()
   const fetched: WatchedContract[] = []
@@ -751,8 +786,8 @@ export async function refreshContracts(): Promise<{
       // Merge this page into the local cache immediately.
       const local = getContracts()
       const merged = new Map<string, WatchedContract>()
-      for (const c of local) merged.set(c.id, c)
-      for (const c of fetched) merged.set(c.id, c)
+      for (const c of local) merged.set(c.id, normalizePreviousSecret(c))
+      for (const c of fetched) merged.set(c.id, normalizePreviousSecret(c))
       replaceContracts([...merged.values()])
       items.forEach((c) => {
         setStatus(c.id, { state: 'synced', at: Date.now() })
@@ -765,23 +800,20 @@ export async function refreshContracts(): Promise<{
 
     const remoteIds = new Set(fetched.map((c) => c.id))
     const localOnly = getContracts().filter((c) => !remoteIds.has(c.id))
-    replaceContracts([...fetched, ...localOnly])
-    fetched.forEach((c) => {
-    const remote = await listContracts()
     const queue = getSyncQueue()
-    const local = getContracts()
-    const localById = new Map(local.map((c) => [c.id, c]))
-    const remoteIds = new Set(remote.map((c) => c.id))
-    const localOnly = local.filter((c) => !remoteIds.has(c.id))
+    const localById = new Map(getContracts().map((c) => [c.id, c]))
     // Keep the local version of any contract with a queued change so an
     // unsent offline edit is not replaced by the server copy (#650).
-    const merged = remote.map((c) => {
+    const merged = fetched.map((c) => {
       const pending = queue[c.id]
-      if (!pending) return c
-      return localById.get(c.id) ?? pending.contract
+      const chosen = pending ? (localById.get(c.id) ?? pending.contract) : c
+      return normalizePreviousSecret(chosen)
     })
-    replaceContracts([...merged, ...localOnly])
-    remote.forEach((c) => {
+    replaceContracts([
+      ...merged,
+      ...localOnly.map((c) => normalizePreviousSecret(c)),
+    ])
+    fetched.forEach((c) => {
       if (queue[c.id]) {
         setStatus(c.id, {
           state: 'error',

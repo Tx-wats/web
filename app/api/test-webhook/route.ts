@@ -118,6 +118,9 @@ export async function POST(req: NextRequest) {
   // against the alert they summarise (#409).
   const format = data.format ?? 'json'
   if (!isWebhookFormat(format)) return fail(400, 'Unsupported webhook format')
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
   // Signature computed in the browser over `body` (lib/webhookSignature).
   let signedAt: number | null = null
   if (signature !== undefined) {
@@ -141,6 +144,30 @@ export async function POST(req: NextRequest) {
     // Distinguish a stale/future payload so the user can check their clock.
     const stale =
       typeof body === 'string' &&
+      parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+        now,
+        maxSkewMs: Infinity,
+      })
+    if (stale) return fail(400, STALE_MESSAGE)
+    return fail(400, 'body must be a test payload built by the dashboard')
+  }
+  // The browser signs `body` as `t=<unix>,v1=<hex>` (lib/webhookSignature),
+  // with a second `v1=` entry while a previous secret is still in rotation.
+  // The proxy cannot verify it (it has no secret), so it only checks the shape.
+  let signatureCount = 0
+  if (signature !== undefined) {
+    if (typeof signature !== 'string') return fail(400, 'Invalid signature')
+    const parsed = parseSignatureHeader(signature)
+    if (!parsed) return fail(400, 'Invalid signature')
+    signatureCount = parsed.signatures.length
+    // Replay protection (#401): the signature's t= must be fresh as well.
+    const signedAt = parseSignatureTimestamp(signature)
+    if (
+      signedAt === null ||
+      Math.abs(now / 1000 - signedAt) > DEFAULT_SIGNATURE_TOLERANCE_SECONDS
+    ) {
+      return fail(400, STALE_MESSAGE)
+    }
       parseCanonicalTestPayload(
         body,
         format as WebhookFormat,
@@ -258,6 +285,7 @@ export async function POST(req: NextRequest) {
       ok: res.status >= 200 && res.status < 300,
       durationMs,
       bodySnippet: res.bodySnippet,
+      ...(signatureCount > 0 ? { signatureCount } : {}),
       ...(replay ? { replay: true } : {}),
       ...(location ? { location } : {}),
     })
