@@ -3,6 +3,7 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { AlertRule, AlertRuleType, isRuleEnabled } from '@/types'
 import { formatRuleAccessibleName, formatRuleSummary } from '@/lib/format'
+import { isValidAlertAsset } from '@/types'
 import { isValidContractId } from '@/lib/stellar'
 import { formatRuleSummary } from '@/lib/format'
 import { MAX_XLM_DECIMALS, validateThreshold } from '@/lib/formatAmount'
@@ -210,6 +211,10 @@ export default function RuleBuilder({
     switch (draftType) {
       case 'LargeTransfer': {
         const asset = assetText.trim()
+        if (!asset || asset.toUpperCase() === 'XLM') {
+          return { type: 'LargeTransfer', threshold_xlm: result.value }
+        }
+        if (!isValidAlertAsset(asset)) {
         const isXlm = !asset || asset.toUpperCase() === 'XLM'
         if (!isXlm && !/^[A-Za-z0-9]{1,12}$/.test(asset) && !isValidContractId(asset)) {
           setError(

@@ -339,3 +339,57 @@ describe('toWebhookEntry delivery status', () => {
     expect(toWebhookEntry(baseAlert).status).toBeUndefined()
   })
 })
+
+describe('WebhookLog test-delivery toggle', () => {
+  beforeEach(() => {
+    mockSearch = ''
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('excludes hidden test deliveries from All Rules and per-rule counts, and includes them when toggled on', () => {
+    const liveAlert: AlertPayload = {
+      ...baseAlert,
+      transaction_hash: '1111'.repeat(16),
+    }
+    const testAlert: AlertPayload = {
+      ...baseAlert,
+      transaction_hash: '2222'.repeat(16),
+      is_test: true,
+    }
+
+    render(<WebhookLog alerts={[liveAlert, testAlert]} network="testnet" />)
+
+    expect(screen.getByRole('button', { name: 'All Rules (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Large Transfer (1)' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show test deliveries' }))
+
+    expect(screen.getByRole('button', { name: 'All Rules (2)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Large Transfer (2)' })).toBeInTheDocument()
+  })
+
+  it('adds test=1 to the URL when toggled on and removes it when toggled off', () => {
+    render(<WebhookLog alerts={[baseAlert]} network="testnet" />)
+
+    const toggle = screen.getByRole('button', { name: 'Show test deliveries' })
+    fireEvent.click(toggle)
+    expect(window.location.search).toContain('test=1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide test deliveries' }))
+    expect(window.location.search).not.toContain('test=1')
+  })
+
+  it('initializes with test deliveries shown when test=1 is in the URL', () => {
+    mockSearch = 'test=1'
+    const testAlert: AlertPayload = {
+      ...baseAlert,
+      transaction_hash: '3333'.repeat(16),
+      is_test: true,
+    }
+
+    render(<WebhookLog alerts={[testAlert]} network="testnet" />)
+
+    expect(screen.getByRole('button', { name: 'Hide test deliveries' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All Rules (1)' })).toBeInTheDocument()
+  })
+})

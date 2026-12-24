@@ -41,7 +41,8 @@ function isValidAlert(value: unknown): value is AlertPayload {
   return (
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
-    typeof value.timestamp === 'number'
+    typeof value.timestamp === 'number' &&
+    (value.asset === undefined || typeof value.asset === 'string')
   )
 }
 

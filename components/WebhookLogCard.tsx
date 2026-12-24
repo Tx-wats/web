@@ -71,7 +71,7 @@ function normalizeEntry(props: WebhookLogCardProps): WebhookEntry {
       contractAddress: a.contract_id,
       status: parseDeliveryStatus(a.delivery_status),
       amount: a.amount !== undefined ? String(a.amount) : undefined,
-      asset: 'XLM',
+      asset: a.asset,
       txHash: a.transaction_hash,
       payload: a as unknown as Record<string, unknown>,
       isTest: a.is_test === true,
