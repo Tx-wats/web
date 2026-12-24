@@ -7,6 +7,27 @@ on:
     branches: [main]
 
 jobs:
+  # Fast gate that runs before anything else: fails on leftover merge-conflict
+  # markers and on `.ts`/`.tsx` files that do not parse. It needs no install
+  # step, so it finishes in seconds and makes the cause obvious on the PR.
+  syntax:
+    name: Syntax · Conflict markers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check syntax and conflict markers
+        run: node scripts/check-syntax.mjs
+
   # NOTE: The `ci` job (and its `Lint · Type-check · Build` name) is a required
   # status check on `main`. Configure it under GitHub → Settings → Branches →
   # branch protection for `main`: require this check, require branches to be up

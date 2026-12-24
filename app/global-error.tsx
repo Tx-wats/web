@@ -2,11 +2,9 @@
 
 import './globals.css';
 import { useState } from 'react';
-import {
-  clearTxWatchStorage,
-  downloadTxWatchBackup,
-  getCorruptedStorageKey,
-} from '@/lib/storageLogger';
+import { clearTxWatchStorage } from '@/lib/storage';
+import { getLastStorageError } from '@/lib/storageLogger';
+import { downloadTxWatchBackup } from '@/lib/txWatchBackup';
 
 export default function GlobalError({
   error,
@@ -28,7 +26,7 @@ export default function GlobalError({
 
   const handleReset = () => {
     try {
-      clearTxWatchStorage(getCorruptedStorageKey() ?? undefined);
+      clearTxWatchStorage(getLastStorageError()?.key ?? undefined);
     } catch {
       // Ignore storage failures; still attempt to restart the app.
     }

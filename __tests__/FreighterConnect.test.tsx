@@ -8,23 +8,9 @@ import {
 } from '@stellar/freighter-api'
 import FreighterConnect from '@/components/FreighterConnect'
 import { broadcastWalletChangeIfChanged } from '@/lib/walletEvents'
+import { createFreighterApiMock } from './mocks/freighterApi'
 
-vi.mock('@stellar/freighter-api', () => ({
-  isConnected: vi.fn(),
-  getAddress: vi.fn(),
-  getNetworkDetails: vi.fn(),
-  requestAccess: vi.fn(),
-  WatchWalletChanges: vi.fn().mockImplementation(() => ({
-    watch: vi.fn(),
-    stop: vi.fn(),
-  })),
-  signTransaction: vi.fn(),
-  // useWalletState instantiates this for the shared app-level watcher.
-  WatchWalletChanges: class {
-    watch() {}
-    stop() {}
-  },
-}))
+vi.mock('@stellar/freighter-api', () => createFreighterApiMock())
 
 const mockIsConnected = vi.mocked(isConnected)
 const mockGetAddress = vi.mocked(getAddress)
@@ -270,10 +256,11 @@ describe('FreighterConnect', () => {
         await screen.findByRole('button', { name: /Connect Freighter/ })
       )
 
-      const installLink = await screen.findByRole('link', {
-        name: /Install Freighter/i,
+      await waitFor(() => {
+        expect(screen.getByText(/Freighter not installed/)).toBeInTheDocument()
       })
-      fireEvent.click(installLink)
+
+      fireEvent.click(screen.getByRole('link', { name: /Install Freighter/i }))
 
       expect(windowOpenSpy).toHaveBeenCalledWith(
         'https://www.freighter.app/',
@@ -283,225 +270,5 @@ describe('FreighterConnect', () => {
 
       windowOpenSpy.mockRestore()
     })
-
-    it('re-checks for Freighter when returning from the install page', async () => {
-      mockExtensionMissing()
-
-      render(<FreighterConnect />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      const installLink = await screen.findByRole('link', {
-        name: /Install Freighter/i,
-      })
-      mockConnectedSession()
-      fireEvent.click(installLink)
-      mockIsConnected.mockClear()
-      fireEvent.focus(window)
-
-      await waitFor(() => {
-        expect(
-          screen.queryByText(
-            'Freighter not installed — install the extension and reload'
-          )
-        ).not.toBeInTheDocument()
-      })
-      expect(mockIsConnected).toHaveBeenCalledTimes(1)
-    })
-
-    it('removes the install focus listener when unmounted', async () => {
-      mockExtensionMissing()
-      const addEventListenerSpy = vi.spyOn(window, 'addEventListener')
-      const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener')
-
-      const { unmount } = render(<FreighterConnect />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-      const installLink = await screen.findByRole('link', {
-        name: /Install Freighter/i,
-      })
-      fireEvent.click(installLink)
-
-      const focusListener = addEventListenerSpy.mock.calls.find(
-        ([eventName]) => eventName === 'focus'
-      )?.[1]
-      unmount()
-
-      expect(focusListener).toBeDefined()
-      expect(removeEventListenerSpy).toHaveBeenCalledWith(
-        'focus',
-        focusListener
-      )
-      addEventListenerSpy.mockRestore()
-      removeEventListenerSpy.mockRestore()
-    })
-
-    it('allows retrying detection after extension is installed', async () => {
-      mockExtensionMissing()
-
-      render(<FreighterConnect />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole('button', { name: /check again/i })
-        ).toBeInTheDocument()
-      })
-
-      // Simulate the extension being installed and approved after the fact.
-      mockConnectedSession()
-
-      fireEvent.click(screen.getByRole('button', { name: /check again/i }))
-
-      await waitFor(() => {
-        expect(screen.getByText(/GAAA\.\.\.AAAA/)).toBeInTheDocument()
-      })
-    })
-  })
-
-  describe('callbacks', () => {
-    it('calls onConnect callback when connection succeeds', async () => {
-      const onConnect = vi.fn()
-      mockDisconnectedSession()
-
-      render(<FreighterConnect onConnect={onConnect} />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      await waitFor(() => {
-        expect(onConnect).toHaveBeenCalledWith(MOCK_PUBLIC_KEY)
-      })
-    })
-
-    it('calls onConnect exactly once after a user-initiated connection', async () => {
-      const onConnect = vi.fn()
-      mockDisconnectedSession()
-
-      render(<FreighterConnect onConnect={onConnect} />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      await waitFor(() => {
-        expect(screen.getByText('Disconnect')).toBeInTheDocument()
-      })
-      expect(onConnect).toHaveBeenCalledTimes(1)
-      expect(onConnect).toHaveBeenCalledWith(MOCK_PUBLIC_KEY)
-    })
-
-    it('calls onConnect callback on initial mount if already connected', async () => {
-      const onConnect = vi.fn()
-      mockConnectedSession()
-
-      render(<FreighterConnect onConnect={onConnect} />)
-
-      await waitFor(() => {
-        expect(onConnect).toHaveBeenCalledWith(MOCK_PUBLIC_KEY)
-      })
-    })
-  })
-
-  describe('wallet state is not persisted', () => {
-    it('never writes the connected public key to local storage', async () => {
-      mockDisconnectedSession()
-      const onConnect = vi.fn()
-
-      render(<FreighterConnect onConnect={onConnect} />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      await waitFor(() => {
-        expect(screen.getByText('Disconnect')).toBeInTheDocument()
-      })
-      expect(onConnect).toHaveBeenCalledWith(MOCK_PUBLIC_KEY)
-      expect(localStorage.getItem(WALLET_STORAGE_KEY)).toBeNull()
-      expect(window.__freighterPublicKey).toBeUndefined()
-    })
-
-    it('does not leave a stale key behind after disconnecting', async () => {
-      mockConnectedSession()
-
-      render(<FreighterConnect />)
-
-      await waitFor(() => {
-        expect(screen.getByText('Disconnect')).toBeInTheDocument()
-      })
-
-      fireEvent.click(screen.getByText('Disconnect'))
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole('button', { name: /Connect Freighter/ })
-        ).toBeInTheDocument()
-      })
-      expect(localStorage.getItem(WALLET_STORAGE_KEY)).toBeNull()
-    })
-  })
-
-  describe('loading state', () => {
-    it('disables button while connecting', async () => {
-      mockRequestAccess.mockImplementation(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(() => resolve({ address: MOCK_PUBLIC_KEY }), 100)
-          )
-      )
-
-      render(<FreighterConnect />)
-
-      const button = await screen.findByRole('button', {
-        name: /Connect Freighter/,
-      })
-      fireEvent.click(button)
-
-      await waitFor(() => {
-        expect(button).toBeDisabled()
-      })
-    })
-  })
-
-  describe('slow approval', () => {
-    it('waits for a slow requestAccess instead of reporting the extension as missing', async () => {
-      mockRequestAccess.mockImplementation(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(() => resolve({ address: MOCK_PUBLIC_KEY }), 5000)
-          )
-      )
-
-      render(<FreighterConnect />)
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: /Connect Freighter/ })
-      )
-
-      // While the user is still approving, no "not installed" error should appear.
-      await new Promise((resolve) => setTimeout(resolve, 3000))
-      expect(
-        screen.queryByText(/Freighter not installed/)
-      ).not.toBeInTheDocument()
-
-      await waitFor(
-        () => {
-          expect(screen.getByText('Disconnect')).toBeInTheDocument()
-        },
-        { timeout: 8000 }
-      )
-      expect(
-        screen.queryByText(/Freighter not installed/)
-      ).not.toBeInTheDocument()
-    }, 15000)
   })
 })

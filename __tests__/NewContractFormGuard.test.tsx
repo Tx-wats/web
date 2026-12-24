@@ -136,4 +136,62 @@ describe('NewContractPage - Timer Cleanup & Form Guard (#18, #19, #20)', () => {
       .filter((el) => /save anyway|override/i.test(el.getAttribute('aria-label') ?? ''))
     expect(overrideCheckboxes.length).toBeLessThanOrEqual(1)
   })
+
+  it('deletes the draft and cancels the autosave timer when Discard is confirmed (#631)', () => {
+    vi.useFakeTimers()
+    sessionStorage.clear()
+
+    const { unmount } = render(<NewContractPage />)
+
+    const labelInput = screen.getByPlaceholderText(/e\.g\. My DEX Contract/i)
+    fireEvent.change(labelInput, { target: { value: 'Discarded Contract' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Discard/i }))
+
+    vi.advanceTimersByTime(600)
+
+    expect(sessionStorage.getItem('txwatch_new_contract_draft')).toBeNull()
+    expect(pushMock).toHaveBeenCalledWith('/contracts')
+
+    unmount()
+    render(<NewContractPage />)
+
+    expect(
+      screen.queryByText(/You have an unsaved draft from a previous session\./i)
+    ).not.toBeInTheDocument()
+
+    vi.useRealTimers()
+  })
+
+  it('does not overwrite a saved draft when typing before pressing Restore (#632)', () => {
+    vi.useFakeTimers()
+    sessionStorage.setItem(
+      'txwatch_new_contract_draft',
+      JSON.stringify({
+        label: 'Saved Draft Label',
+        contract_id: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+        network: 'testnet',
+        webhook_url: 'https://example.com/hook',
+        rules: [],
+      })
+    )
+
+    render(<NewContractPage />)
+
+    expect(
+      screen.getByText(/You have an unsaved draft from a previous session\./i)
+    ).toBeInTheDocument()
+
+    const labelInput = screen.getByPlaceholderText(/e\.g\. My DEX Contract/i) as HTMLInputElement
+    fireEvent.change(labelInput, { target: { value: 'abc' } })
+
+    vi.advanceTimersByTime(600)
+
+    fireEvent.click(screen.getByRole('button', { name: /Restore draft/i }))
+
+    expect(labelInput.value).toBe('Saved Draft Label')
+
+    vi.useRealTimers()
+  })
 })

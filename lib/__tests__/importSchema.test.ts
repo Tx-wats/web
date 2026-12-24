@@ -363,4 +363,40 @@ describe('webhook format and headers on import (#408, #409)', () => {
       validateContractEntry({ ...entry, webhook_headers: { Host: 'x' } })
     ).toMatch(/invalid webhook_headers/)
   })
+
+  it('accepts up to 20 rules and rejects 21 rules', () => {
+    const makeRules = (count: number) =>
+      Array.from({ length: count }, () => ({ type: 'FailedTx' }))
+
+    const ok = validateContractEntry({
+      ...entry,
+      rules: makeRules(20),
+    }) as WatchedContract
+    expect(ok.rules).toHaveLength(20)
+
+    expect(
+      validateContractEntry({
+        ...entry,
+        rules: makeRules(21),
+      })
+    ).toMatch(/too many rules/)
+  })
+
+  it('accepts up to 20 function names in an AdminCall rule and rejects 21', () => {
+    const makeNames = (count: number) =>
+      Array.from({ length: count }, (_, i) => `fn_${i}`)
+
+    const ok = validateContractEntry({
+      ...entry,
+      rules: [{ type: 'AdminCall', functionNames: makeNames(20) }],
+    }) as WatchedContract
+    expect(ok.rules).toHaveLength(1)
+
+    expect(
+      validateContractEntry({
+        ...entry,
+        rules: [{ type: 'AdminCall', functionNames: makeNames(21) }],
+      })
+    ).toMatch(/too many function names/)
+  })
 })
