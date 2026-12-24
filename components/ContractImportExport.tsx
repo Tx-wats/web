@@ -21,6 +21,25 @@ function contractKey(c: { contract_id: string; network: string }) {
   return `${c.contract_id}::${c.network}`
 }
 
+export function downloadBackup() {
+  const contracts = getContracts()
+  const payload = buildBackup(
+    contracts,
+    gatherAlerts(),
+    gatherSettings(),
+    exportAllStorageData()
+  )
+  const json = JSON.stringify(payload, null, 2)
+  const url = URL.createObjectURL(
+    new Blob([json], { type: 'application/json' })
+  )
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 export default function ContractImportExport() {
   const [parsed, setParsed] = useState<ImportParseResult | null>(null)
   const [mode, setMode] = useState<ImportMode>('merge')
@@ -38,7 +57,12 @@ export default function ContractImportExport() {
   }, [parsed])
 
   function handleExport() {
+    if (exportMode === 'everything') {
+      downloadBackup()
+      return
+    }
     const contracts = getContracts()
+    const payload = buildSnapshot(contracts, { includeSecrets })
     const payload =
       exportMode === 'everything'
         ? buildBackup(
@@ -55,10 +79,7 @@ export default function ContractImportExport() {
     )
     const a = document.createElement('a')
     a.href = url
-    a.download =
-      exportMode === 'everything'
-        ? `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
-        : `txwatch-contracts-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `txwatch-contracts-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 0)
   }
@@ -235,39 +256,6 @@ export default function ContractImportExport() {
               <p className="text-zinc-400">To delete:</p>
               <ul className="list-disc pl-5 text-red-400">
                 {plan.toDeleteIds.map((id) => {
-                  const c = existingById.get(id)
-                  return (
-                    <li key={id}>
-                      {c ? `${c.contract_id} (${c.network})` : id}
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )}
-          {parsed.errors.length > 0 && (
-            <ul className="text-red-400 list-disc pl-5">
-              {parsed.errors.map((er) => (
-                <li key={er.index}>
-                  Entry {er.index + 1}: {er.message}
-                </li>
-              ))}
-            </ul>
-          )}
-          <label className="block">
-            Mode{' '}
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as ImportMode)}
-              className="bg-zinc-900"
-            >
-              <option value="merge">Merge with existing</option>
-              <option value="replace">Replace all existing</option>
-            </select>
-          </label>
-          {mode === 'merge' && (
-            <label className="block">
-              Duplicates{' '}
-              <select
-                value={dupes}
-                onChange={(e) => setDupes(e.target.value as DuplicateStrategy
+                  co
+
+/* … truncated 1208 chars — edit only what you need near the top … */

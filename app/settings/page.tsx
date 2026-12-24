@@ -4,6 +4,12 @@ import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
+import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage'
+import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
+import {
+  getWebhookSecretPreviousExpiry,
+  finishWebhookSecretRotation,
+} from '@/lib/webhookSecrets'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
 
 export default function SettingsPage() {
@@ -12,10 +18,15 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [previousSecretExpiry, setPreviousSecretExpiry] = useState<number | null>(null)
 
   useEffect(() => {
     setApiKeyState(getApiKey() ?? '')
     setRemember(isRemembered())
+  }, [])
+
+  useEffect(() => {
+    setPreviousSecretExpiry(getWebhookSecretPreviousExpiry())
   }, [])
 
   useEffect(() => {
@@ -60,9 +71,25 @@ export default function SettingsPage() {
     } finally {
       setTesting(false)
     }
+  }
+
+  const handleFinishRotation = () => {
+    finishWebhookSecretRotation()
+    setPreviousSecretExpiry(null)
+  }
+
 export default function SettingsPage() {
   const handleExport = () => {
-    exportAllStorageData()
+    const data = exportAllStorageData()
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
   }
 
   const handleReset = () => {
