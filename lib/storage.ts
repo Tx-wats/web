@@ -7,17 +7,27 @@ import {
 } from '@/types'
 import { HORIZON_URLS } from './stellar'
 import { safeParseStorage, storageLogger } from './storageLogger'
+import { isValidTimestamp } from './timestamp'
+import {
+  DEFAULT_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  normalizeRetentionDays,
+} from './retentionConfig'
 import {
   CONTRACTS_KEY,
   ALERTS_KEY,
   STORAGE_VERSION_KEY,
-  RETENTION_KEY,
+  ALERT_RETENTION_DAYS_KEY as RETENTION_KEY,
   ALERT_CAP_KEY,
   TXWATCH_KEYS,
 } from './storageKeys'
 
 const CURRENT_STORAGE_VERSION = 3
 const STORAGE_EVENT = 'txwatch:storage'
+const STORAGE_ERROR_EVENT = 'txwatch:storage-error'
+const CORRUPT_KEY_PREFIX = 'txwatch_corrupt_'
+
+const SUPPORTED_NETWORKS: readonly Network[] = ['mainnet', 'testnet', 'futurenet']
 
 // Accessing `localStorage` itself (not just getItem/setItem) throws a
 // SecurityError in browsers where storage access is blocked - e.g. Safari
@@ -58,12 +68,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isSupportedNetwork(value: unknown): value is Network {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_NETWORKS as readonly string[]).includes(value)
+  )
+}
+
 function isValidContract(value: unknown): value is WatchedContract {
   return (
     isRecord(value) &&
     typeof value.id === 'string' &&
     typeof value.contract_id === 'string' &&
-    typeof value.network === 'string'
+    isSupportedNetwork(value.network)
   )
 }
 
@@ -71,7 +88,9 @@ function isValidAlert(value: unknown): value is AlertPayload {
   return (
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
-    typeof value.timestamp === 'number'
+    isValidTimestamp(value.timestamp)
+    typeof value.timestamp === 'number' &&
+    (value.asset === undefined || typeof value.asset === 'string')
   )
 }
 
@@ -81,23 +100,97 @@ function isValidEntry(key: string, value: unknown): boolean {
   return true
 }
 
+export interface StorageErrorDetail {
+  key: string
+  reason: 'parse' | 'non-array' | 'invalid-entries'
+  raw: string
+  dropped?: number
+  corruptKey?: string
+}
+
+function notifyStorageError(detail: StorageErrorDetail) {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(
+    new CustomEvent<StorageErrorDetail>(STORAGE_ERROR_EVENT, { detail })
+  )
+}
+
+// Subscribes to storage corruption/validation errors. Returns an unsubscribe
+// function so handlers can be removed.
+export function onStorageError(
+  cb: (detail: StorageErrorDetail) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+
+  const handle = (event: Event) => {
+    const detail = (event as CustomEvent<StorageErrorDetail>).detail
+    if (!detail) return
+    cb(detail)
+  }
+
+  window.addEventListener(STORAGE_ERROR_EVENT, handle as EventListener)
+  return () => {
+    window.removeEventListener(STORAGE_ERROR_EVENT, handle as EventListener)
+  }
+}
+
+// Copies the raw stored value to a quarantine key once, before the first
+// overwrite, so recoverable data is not permanently lost.
+function quarantineRawValue(
+  storage: Storage,
+  key: string,
+  raw: string
+): string | undefined {
+  const prefix = `${CORRUPT_KEY_PREFIX}${key}_`
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const existingKey = storage.key(i)
+      if (!existingKey || !existingKey.startsWith(prefix)) continue
+      if (storage.getItem(existingKey) === raw) return existingKey
+    }
+    const corruptKey = `${prefix}${Date.now()}`
+    storage.setItem(corruptKey, raw)
+    return corruptKey
+  } catch {
+    return undefined
+  }
+}
+
 function load<T>(key: string): T[] {
   ensureMigrationsRun()
   const storage = getStorage()
   if (!storage) return []
+  const raw = storage.getItem(key)
   const parsed = safeParseStorage<unknown>(key, [])
   if (!Array.isArray(parsed)) {
+    const corruptKey =
+      raw !== null ? quarantineRawValue(storage, key, raw) : undefined
     storageLogger.warn('storage: non-array value, resetting to []', {
       key,
       value: parsed,
+    })
+    notifyStorageError({
+      key,
+      reason: 'non-array',
+      raw: raw ?? '',
+      corruptKey,
     })
     return []
   }
   const valid = parsed.filter((entry) => isValidEntry(key, entry))
   if (valid.length < parsed.length) {
+    const corruptKey =
+      raw !== null ? quarantineRawValue(storage, key, raw) : undefined
     storageLogger.warn('storage: dropped malformed entries', {
       key,
       dropped: parsed.length - valid.length,
+    })
+    notifyStorageError({
+      key,
+      reason: 'invalid-entries',
+      raw: raw ?? '',
+      dropped: parsed.length - valid.length,
+      corruptKey,
     })
   }
   return valid as T[]
@@ -106,7 +199,6 @@ function load<T>(key: string): T[] {
 const STORAGE_QUOTA_BYTES = 5 * 1024 * 1024
 const MAX_ALERTS_PER_CONTRACT = 500
 export const MAX_RULES_PER_CONTRACT = 20
-const DEFAULT_RETENTION_DAYS = 90
 const ALERTS_PRUNED_EVENT = 'txwatch:alerts-pruned'
 
 export interface AlertPruneResult {
@@ -142,8 +234,13 @@ function computePruneResult(
       oldestPrunedTimestamp = alert.timestamp
     }
   }
+
+export function getMaxAlertsPerContract(): number {
+=======
   return { prunedCount, oldestPrunedTimestamp }
 }
+
+export function getMaxAlertsPerContract(): number {
 
 export function getMaxAlertsPerContract(): number {
   return getAlertCap()
@@ -152,20 +249,28 @@ export function getMaxAlertsPerContract(): number {
 export function setMaxAlertsPerContract(cap: number): void {
   const storage = getStorage()
   if (!storage || !Number.isFinite(cap) || cap < 1) return
-  storage.setItem(ALERT_CAP_KEY, String(Math.floor(cap)))
+  try {
+    setTrackedItem(storage, ALERT_CAP_KEY, String(Math.floor(cap)))
+  } catch {
+    // best effort
+  }
 }
 
 export function getRetentionDays(): number {
-  const raw = Number(getStorage()?.getItem(RETENTION_KEY))
-  return Number.isFinite(raw) && raw >= 1
-    ? Math.floor(raw)
-    : DEFAULT_RETENTION_DAYS
+  const raw = getStorage()?.getItem(RETENTION_KEY)
+  return raw === null || raw === undefined
+    ? DEFAULT_RETENTION_DAYS
+    : normalizeRetentionDays(Number(raw))
 }
 
 export function setRetentionDays(days: number) {
   const storage = getStorage()
-  if (!storage || !Number.isFinite(days) || days < 1) return
-  setTrackedItem(storage, RETENTION_KEY, String(Math.floor(days)))
+  if (!storage || !Number.isFinite(days) || days < MIN_RETENTION_DAYS) return
+  setTrackedItem(
+    storage,
+    RETENTION_KEY,
+    String(normalizeRetentionDays(days))
+  )
   pruneOldAlerts()
 }
 
@@ -208,13 +313,45 @@ function getStorageSize(): number {
     if (!key) continue
     const value = storage.getItem(key)
     if (value !== null) {
-      size += (value.length + key.length) * 2
       size += entrySize(key, value)
     }
   }
   cachedStorageSize = size
   cachedStorageLength = storage.length
   return size
+}
+
+/** Quota assumed for `txwatch_*` localStorage usage (#371). */
+export const TXWATCH_STORAGE_QUOTA_BYTES = STORAGE_QUOTA_BYTES
+
+/** Bytes used by a single localStorage key, or 0 if absent/unavailable. */
+function getKeySize(key: string): number {
+  const storage = getStorage()
+  if (!storage) return 0
+  const value = storage.getItem(key)
+  if (value === null) return 0
+  return entrySize(key, value)
+}
+
+export interface StorageUsageBreakdown {
+  /** Bytes used by the contracts cache. */
+  contractsBytes: number
+  /** Bytes used by alert history. */
+  alertsBytes: number
+  /** Total bytes used across all `txwatch_*` keys. */
+  totalBytes: number
+  /** Assumed total quota in bytes. */
+  quotaBytes: number
+}
+
+/** Bytes used by TxWatch's own storage keys, broken out for the Settings page (#371). */
+export function getStorageUsageBreakdown(): StorageUsageBreakdown {
+  return {
+    contractsBytes: getKeySize(CONTRACTS_KEY),
+    alertsBytes: getKeySize(ALERTS_KEY),
+    totalBytes: getStorageSize(),
+    quotaBytes: STORAGE_QUOTA_BYTES,
+  }
 }
 
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
@@ -229,7 +366,7 @@ function setTrackedItem(storage: Storage, key: string, value: string) {
   }
 }
 
-export function pruneOldAlerts() {
+export function pruneOldAlerts(): AlertPruneResult {
   const storage = getStorage()
   if (!storage) return NO_PRUNE
   const cutoff = Date.now() - getRetentionDays() * 24 * 60 * 60 * 1000
@@ -300,14 +437,14 @@ function writeItemWithPrune(
   value: string
 ): { ok: boolean; prune: AlertPruneResult } {
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune: NO_PRUNE }
   } catch (err) {
     if (!isQuotaError(err)) return { ok: false, prune: NO_PRUNE }
   }
   const prune = trimAlertsToRetention()
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune }
   } catch {
     return { ok: false, prune }
@@ -394,6 +531,10 @@ export function getContracts(): WatchedContract[] {
   }))
 }
 
+export function getSupportedNetworks(): readonly Network[] {
+  return SUPPORTED_NETWORKS
+}
+
 export function getContract(id: string): WatchedContract | undefined {
   return getContracts().find((c) => c.id === id)
 }
@@ -457,6 +598,7 @@ export function finishWebhookSecretRotation(contractId: string): boolean {
 export function getNetworkDistribution(): Record<Network, number> {
   return getContracts().reduce(
     (counts, contract) => {
+      if (!isSupportedNetwork(contract.network)) return counts
       counts[contract.network] = (counts[contract.network] ?? 0) + 1
       return counts
     },
@@ -499,8 +641,7 @@ export function addContract(contract: WatchedContract) {
 export function replaceContracts(list: WatchedContract[]): boolean {
   const normalized = list.map((c) => ({ ...c, enabled: c.enabled ?? true }))
 
-  // Reject duplicates within the incoming list (e.g. import/restore with
-  // the same contract_id+network appearing more than once).
+  // Reject duplicates and rule-limit violations within the incoming list.
   const seen = new Set<string>()
   for (const c of normalized) {
     const key = `${c.contract_id}::${c.network}`
@@ -508,6 +649,9 @@ export function replaceContracts(list: WatchedContract[]): boolean {
       throw new DuplicateContractError(c.contract_id, c.network)
     }
     seen.add(key)
+    if (Array.isArray(c.rules) && c.rules.length > MAX_RULES_PER_CONTRACT) {
+      throw new MaxRulesPerContractError(c.id, c.rules.length, MAX_RULES_PER_CONTRACT)
+    }
   }
 
   return save(CONTRACTS_KEY, normalized)
@@ -530,7 +674,6 @@ export function saveContract(contract: WatchedContract): boolean {
     throw new MaxRulesPerContractError(contract.id, contract.rules.length, MAX_RULES_PER_CONTRACT)
   }
 
-  const updated = { ...contract, enabled: contract.enabled ?? true, updated_at: Date.now() }
   const updated = {
     ...contract,
     enabled: contract.enabled ?? true,
@@ -552,16 +695,11 @@ export function deleteContract(id: string) {
     getContracts().filter((c) => c.id !== id)
   )
   if (contract) {
-    deleteAlerts(contract.contract_id)
+    // Scope the delete to this contract's network — `contract_id` (the
+    // on-chain address) can be watched on multiple networks, and a plain
+    // `deleteAlerts` wiped alert history for all of them (#363).
+    deleteAlertsByNetwork(contract.contract_id, contract.network)
   }
-}
-
-function deleteAlerts(contractId: string) {
-  const alerts = load<AlertPayload>(ALERTS_KEY)
-  save(
-    ALERTS_KEY,
-    alerts.filter((a) => a.contract_id !== contractId)
-  )
 }
 
 export function deleteAlertsByNetwork(contractId: string, network: string) {
@@ -577,20 +715,29 @@ export function deleteAlertsByNetwork(contractId: string, network: string) {
 // Persists a full alert list (used by the import flow to restore a backup).
 export function replaceAlerts(alerts: AlertPayload[]): boolean {
   const valid = alerts.filter((a) => isValidAlert(a))
+  if (valid.length < alerts.length) {
+    storageLogger.warn('storage: dropped malformed alerts on replace', {
+      key: ALERTS_KEY,
+      dropped: alerts.length - valid.length,
+    })
+  }
   return save(ALERTS_KEY, valid)
 }
 
-// Rewrites `contract_id` on every alert matching `oldContractId` so alert history
-// survives when an imported contract is re-keyed under a new id.
+// Rewrites `contract_id` on every alert matching `oldContractId` (optionally
+// scoped to a network) so alert history survives when an imported contract is
+// re-keyed under a new on-chain contract id.
 export function rekeyAlerts(
   oldContractId: string,
-  newContractId: string
+  newContractId: string,
+  network?: string
 ): boolean {
   if (oldContractId === newContractId) return true
   const alerts = load<AlertPayload>(ALERTS_KEY)
   let changed = false
   const next = alerts.map((a) => {
     if (a.contract_id !== oldContractId) return a
+    if (network !== undefined && a.network !== network) return a
     changed = true
     return { ...a, contract_id: newContractId }
   })
@@ -659,6 +806,15 @@ export function exportAllStorageData(): Record<string, string> {
   return data
 }
 
+/** Fired on window in this tab when TxWatch data is reset (#368). */
+export const TXWATCH_RESET_EVENT = 'txwatch:reset'
+
+/**
+ * Written then immediately removed from localStorage to trigger a native
+ * cross-tab `storage` event, so other open tabs can react to a reset (#368).
+ */
+const RESET_BROADCAST_KEY = 'txwatch_reset_broadcast'
+
 export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
   const targets = keys.filter((key) => TXWATCH_KEYS.includes(key))
   invalidateStorageSize()
@@ -686,6 +842,37 @@ export function clearTxWatchStorage(keys: string[] = TXWATCH_KEYS): void {
       }
     }
   }
+
+  if (typeof window !== 'undefined') {
+    // Same-tab listeners (sync queue, notification state, the page itself).
+    window.dispatchEvent(new Event(TXWATCH_RESET_EVENT))
+    // Cross-tab listeners: removing the key right after setting it still
+    // fires a native `storage` event in every *other* tab on this origin.
+    try {
+      window.localStorage.setItem(RESET_BROADCAST_KEY, String(Date.now()))
+      window.localStorage.removeItem(RESET_BROADCAST_KEY)
+    } catch {
+      // best effort
+    }
+  }
+}
+
+/**
+ * Subscribe to a TxWatch data reset, in this tab and in other open tabs.
+ * Returns an unsubscribe function.
+ */
+export function onTxWatchReset(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handleReset = () => callback()
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === RESET_BROADCAST_KEY) callback()
+  }
+  window.addEventListener(TXWATCH_RESET_EVENT, handleReset)
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    window.removeEventListener(TXWATCH_RESET_EVENT, handleReset)
+    window.removeEventListener('storage', handleStorage)
+  }
 }
 
 export function addAlert(
@@ -696,19 +883,27 @@ export function addAlert(
     contract_id:
       alert.contract_id ?? (alert as { contractId?: string }).contractId,
   }
+  if (!isValidAlert(normalizedAlert)) {
+    storageLogger.warn('storage: rejected invalid alert', {
+      key: ALERTS_KEY,
+      contract_id: normalizedAlert.contract_id,
+    })
+    return normalizedAlert
+  }
   const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
   const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
 
-  const existing = load<AlertPayload>(ALERTS_KEY)
-  const sameContract = existing.filter(
-    (a) => `${a.contract_id}::${a.network ?? ''}` === key
-  )
-
-  // Only trim the overflowing contract group instead of rebuilding counts
-  // over every alert on each call.
-  if (sameContract.length >= cap) {
-    const others = existing.filter(
-      (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+  // #366: this used to read `existing` once and write it back later, so a
+  // concurrent write from another tab landing in that window was silently
+  // overwritten. Re-check the raw value right before writing and retry with
+  // a fresh read if another tab changed it meanwhile.
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const sameContract = existing.filter(
+      (a) => `${a.contract_id}::${a.network ?? ''}` === key
     )
     const newest = sameContract
       .slice()
@@ -724,12 +919,73 @@ export function addAlert(
     if (prune.prunedCount > 0) notifyAlertsPruned(prune)
   } else {
     save(ALERTS_KEY, [...existing, normalizedAlert])
+
+    // Only trim the overflowing contract group instead of rebuilding counts
+    // over every alert on each call.
+    let next: AlertPayload[]
+    if (sameContract.length >= cap) {
+      const others = existing.filter(
+        (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+      )
+      const newest = sameContract
+        .slice()
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, cap - 1)
+      next = [...others, ...newest, normalizedAlert]
+    } else {
+      next = [...existing, normalizedAlert]
+    }
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      // Another tab wrote in between our read and our write — retry against
+      // the newer data instead of clobbering it.
+      continue
+    }
+    save(ALERTS_KEY, next)
+    return normalizedAlert
   }
   return normalizedAlert
 }
 
-function capAlertsPerContract(alerts: AlertPayload[]): AlertPayload[] {
-  const cap = getAlertCap()
+// Batched version of `addAlert` (#364): writes a whole page of new alerts in
+// a single read-modify-write instead of one localStorage round trip per
+// alert, which is what made syncing a page of N alerts cost N full writes.
+export function addAlerts(
+  alerts: (AlertPayload | (AlertPayload & { contractId?: string; id?: string }))[]
+): AlertPayload[] {
+  if (alerts.length === 0) return []
+  if (alerts.length === 1) return [addAlert(alerts[0])]
+
+  const normalized = alerts.map((alert) => ({
+    ...alert,
+    contract_id:
+      alert.contract_id ?? (alert as { contractId?: string }).contractId,
+  })) as AlertPayload[]
+  const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
+
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const merged = capAlertsPerContract([...existing, ...normalized], cap)
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      continue
+    }
+    save(ALERTS_KEY, merged)
+    return normalized
+  }
+  return normalized
+}
+
+function capAlertsPerContract(
+  alerts: AlertPayload[],
+  capOverride?: number
+): AlertPayload[] {
+  const cap = capOverride ?? getAlertCap()
   const groups = new Map<string, AlertPayload[]>()
   for (const alert of alerts) {
     const key = `${alert.contract_id}::${alert.network ?? ''}`
@@ -813,4 +1069,21 @@ export function getTodayAlertCount(): number {
   const startOfDay = midnight.getTime()
   return load<AlertPayload>(ALERTS_KEY).filter((a) => a.timestamp >= startOfDay)
     .length
+}
+
+// Lists quarantined corrupt payloads so the UI can offer a download.
+export function getCorruptStorageEntries(): Array<{
+  key: string
+  raw: string
+}> {
+  const storage = getStorage()
+  if (!storage) return []
+  const entries: Array<{ key: string; raw: string }> = []
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i)
+    if (!key || !key.startsWith(CORRUPT_KEY_PREFIX)) continue
+    const raw = storage.getItem(key)
+    if (raw !== null) entries.push({ key, raw })
+  }
+  return entries
 }

@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { THEME_STORAGE_KEY } from '@/lib/storageKeys'
 
 export type Theme = 'dark' | 'light'
 
-export const THEME_STORAGE_KEY = 'txwatch_theme'
+export { THEME_STORAGE_KEY }
 
 function readStoredTheme(): Theme {
   try {

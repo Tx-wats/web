@@ -174,6 +174,24 @@ function validateContractsPage(entries: unknown[]): WatchedContract[] {
 }
 
 /**
+ * Drop rotation fields whose expiry has already passed so a finished rotation
+ * does not linger in the local cache or get sent back to the server.
+ */
+function pruneExpiredRotation(
+  contract: WatchedContract,
+  now: number = Date.now()
+): WatchedContract {
+  const expiresAt = contract.webhook_secret_previous_expires_at
+  if (!expiresAt) return contract
+  const ts = new Date(expiresAt).getTime()
+  if (Number.isNaN(ts) || ts > now) return contract
+  const next: WatchedContract = { ...contract }
+  delete next.webhook_secret_previous
+  delete next.webhook_secret_previous_expires_at
+  return next
+}
+
+/**
  * Fetch contracts page by page, persisting each validated page locally as it
  * arrives so progress survives a failure mid-load. Stops when the local limit
  * is reached or the server reports no further pages.
@@ -194,7 +212,9 @@ export async function listContractsPaginated(
 
     const body = await apiFetch<unknown>(`/contracts?${params.toString()}`)
     const page = parseContractsPage(body)
-    const validated = validateContractsPage(page.contracts)
+    const validated = validateContractsPage(page.contracts).map((contract) =>
+      pruneExpiredRotation(contract)
+    )
 
     if (validated.length > 0) {
       collected.push(...validated)
@@ -240,9 +260,15 @@ export async function listContracts(
  * including `webhook_secret` when present, so the secret is persisted.
  */
 function serializeContract(contract: WatchedContract): string {
-  const payload: WatchedContract = { ...contract }
+  const payload: WatchedContract = { ...pruneExpiredRotation(contract) }
   if (payload.webhook_secret === undefined) {
     delete payload.webhook_secret
+  }
+  if (payload.webhook_secret_previous === undefined) {
+    delete payload.webhook_secret_previous
+  }
+  if (payload.webhook_secret_previous_expires_at === undefined) {
+    delete payload.webhook_secret_previous_expires_at
   }
   return JSON.stringify(payload)
 }

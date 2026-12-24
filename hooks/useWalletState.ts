@@ -6,10 +6,7 @@ import { readFreighterConnection } from '@/lib/freighter'
 import {
   broadcastWalletChange,
   subscribeWallet,
-  type WalletChangePayload,
-} from '@/lib/walletEvents'
-  broadcastWalletChangeIfChanged,
-  subscribeWallet,
+  type WalletChangeDetail,
 } from '@/lib/walletEvents'
 import { isUserDisconnected } from '@/lib/disconnectFlag'
 
@@ -32,16 +29,15 @@ function acquireWalletWatcher(): () => void {
   if (!watcher) {
     const instance = new WatchWalletChanges(5000)
     instance.watch((result) => {
-      const address = result?.address ?? null
+      const publicKey = result?.address ?? null
       const network = result?.network ?? null
       const networkPassphrase = result?.networkPassphrase ?? null
-      if (address === lastAddress && network === lastNetwork) return
-      lastAddress = address
+      if (publicKey === lastAddress && network === lastNetwork) return
+      lastAddress = publicKey
       lastNetwork = network
-      broadcastWalletChange({ address, network, networkPassphrase })
       // Do not undo an in-app disconnect while the site is still approved.
-      if (address && isUserDisconnected()) return
-      broadcastWalletChange(address)
+      if (publicKey && isUserDisconnected()) return
+      broadcastWalletChange({ publicKey, network, networkPassphrase })
     })
     watcher = instance
   }
@@ -75,8 +71,6 @@ export interface WalletState {
   network: string | null
   /** Passphrase of the active Freighter network, or null while unknown. */
   networkPassphrase: string | null
-  /** Freighter network id, e.g. `"TESTNET"`. */
-  network: string | null
   /** True once the initial Freighter connection probe has settled. */
   initialized: boolean
   /** Set the wallet state everywhere, including this instance. */
@@ -112,7 +106,7 @@ export function useWalletState(): WalletState {
       setNetwork(nextNetwork)
       setNetworkPassphrase(nextNetworkPassphrase)
       broadcastWalletChange({
-        address: next,
+        publicKey: next,
         network: nextNetwork,
         networkPassphrase: nextNetworkPassphrase,
       })
@@ -129,22 +123,17 @@ export function useWalletState(): WalletState {
     async function probe() {
       let connection: Awaited<ReturnType<typeof readFreighterConnection>> = null
       try {
-        const connection = await readFreighterConnection()
-        if (!connection?.publicKey || cancelled) return
-        publish(
-          connection.publicKey,
-          connection.network ?? null,
-          connection.networkPassphrase ?? null,
-        )
         connection = await readFreighterConnection()
       } catch {
         // Extension refused to answer; stay in the disconnected state.
       }
       if (cancelled) return
       if (connection?.publicKey) {
-        setPublicKey(connection.publicKey)
-        setNetwork(connection.network ?? null)
-        broadcastWalletChangeIfChanged(connection.publicKey)
+        publish(
+          connection.publicKey,
+          connection.network ?? null,
+          connection.networkPassphrase ?? null,
+        )
       }
       setInitialized(true)
 
@@ -163,9 +152,11 @@ export function useWalletState(): WalletState {
         }
         if (cancelled) return
         if (connection?.publicKey) {
-          setPublicKey(connection.publicKey)
-          setNetwork(connection.network ?? null)
-          broadcastWalletChangeIfChanged(connection.publicKey)
+          publish(
+            connection.publicKey,
+            connection.network ?? null,
+            connection.networkPassphrase ?? null,
+          )
         }
       }
     }
@@ -181,14 +172,13 @@ export function useWalletState(): WalletState {
   // cleanup this effect needs.
   useEffect(
     () =>
-      subscribeWallet((payload: WalletChangePayload) => {
-        setPublicKey(payload.address)
-        setNetwork(payload.network)
-        setNetworkPassphrase(payload.networkPassphrase)
+      subscribeWallet((detail: WalletChangeDetail) => {
+        setPublicKey(detail.publicKey)
+        setNetwork(detail.network)
+        setNetworkPassphrase(detail.networkPassphrase)
       }),
     [],
   )
 
   return { publicKey, network, networkPassphrase, initialized, publish }
-  return { publicKey, network, initialized, publish }
 }

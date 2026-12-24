@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { getRetentionDays, setRetentionDays } from '@/lib/storage'
 import { ALERTS_KEY } from '@/lib/storageKeys'
+import { MIN_RETENTION_DAYS, MAX_RETENTION_DAYS } from '@/lib/retentionConfig'
 
 export default function RetentionSetting() {
   const [days, setDays] = useState(() => getRetentionDays())
@@ -34,7 +35,12 @@ export default function RetentionSetting() {
   }
 
   const applyValue = (next: number) => {
-    if (!Number.isFinite(next) || next < 1) return
+    if (
+      !Number.isFinite(next) ||
+      next < MIN_RETENTION_DAYS ||
+      next > MAX_RETENTION_DAYS
+    )
+      return
     if (next < days) {
       const count = countAlertsOlderThan(next)
       if (count > 0) {
@@ -50,7 +56,11 @@ export default function RetentionSetting() {
 
   const handleCommit = () => {
     const next = Number(draft)
-    if (!Number.isFinite(next) || next < 1) {
+    if (
+      !Number.isFinite(next) ||
+      next < MIN_RETENTION_DAYS ||
+      next > MAX_RETENTION_DAYS
+    ) {
       setDraft(String(days))
       return
     }
@@ -82,7 +92,8 @@ export default function RetentionSetting() {
         <input
           id="retention-days"
           type="number"
-          min={1}
+          min={MIN_RETENTION_DAYS}
+          max={MAX_RETENTION_DAYS}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={handleCommit}
