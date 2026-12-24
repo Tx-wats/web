@@ -1,6 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import {
+  getContracts,
+  exportAllStorageData,
+  rekeyAlerts,
+  getAlerts,
+  saveAlerts,
+  getSettings,
+  saveSettings,
+} from '@/lib/storage'
+import { syncSaveContract, syncDeleteContract } from '@/lib/contractSync'
 import { getContracts, exportAllStorageData } from '@/lib/storage'
 import { syncSaveContract, syncDeleteContract } from '@/lib/sync'
 import {
@@ -21,6 +31,20 @@ function contractKey(c: { contract_id: string; network: string }) {
   return `${c.contract_id}::${c.network}`
 }
 
+function gatherAlerts() {
+  return getAlerts()
+}
+
+function gatherSettings() {
+  return getSettings()
+}
+
+function applyAlerts(alerts: unknown) {
+  if (Array.isArray(alerts)) saveAlerts(alerts)
+}
+
+function applySettings(settings: unknown) {
+  if (settings && typeof settings === 'object') saveSettings(settings)
 export function downloadBackup() {
   const contracts = getContracts()
   const payload = buildBackup(
@@ -65,6 +89,7 @@ export default function ContractImportExport() {
     const payload = buildSnapshot(contracts, { includeSecrets })
     const payload =
       exportMode === 'everything'
+        ? buildBackup(contracts, gatherAlerts(), gatherSettings())
         ? buildBackup(
             contracts,
             gatherAlerts(),
@@ -256,6 +281,77 @@ export default function ContractImportExport() {
               <p className="text-zinc-400">To delete:</p>
               <ul className="list-disc pl-5 text-red-400">
                 {plan.toDeleteIds.map((id) => {
+                  const c = existingById.get(id)
+                  return (
+                    <li key={id}>
+                      {c ? `${c.contract_id} (${c.network})` : id}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+          {parsed.errors.length > 0 && (
+            <div>
+              <p className="text-zinc-400">Invalid entries:</p>
+              <ul className="list-disc pl-5 text-red-400">
+                {parsed.errors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <label className="text-zinc-400">
+              Mode
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ImportMode)}
+                className="block bg-zinc-900"
+              >
+                <option value="merge">Merge</option>
+                <option value="replace">Replace</option>
+              </select>
+            </label>
+            <label className="text-zinc-400">
+              Duplicates
+              <select
+                value={dupes}
+                onChange={(e) => setDupes(e.target.value as DuplicateStrategy)}
+                className="block bg-zinc-900"
+              >
+                <option value="skip">Skip</option>
+                <option value="overwrite">Overwrite</option>
+              </select>
+            </label>
+          </div>
+          {confirmReplace && (
+            <p className="text-red-400">
+              Replace mode will delete contracts not present in the file. Click
+              Import again to confirm.
+            </p>
+          )}
+          <button
+            onClick={handleApply}
+            disabled={applying}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-sm disabled:opacity-50"
+          >
+            {applying ? 'Importing…' : 'Import'}
+          </button>
+        </div>
+      )}
+
+      {message && <p className="text-sm text-zinc-300">{message}</p>}
+      {failures.length > 0 && (
+        <ul className="list-disc pl-5 text-sm text-red-400">
+          {failures.map((f, i) => (
+            <li key={i}>{f}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
                   co
 
 /* … truncated 1208 chars — edit only what you need near the top … */
