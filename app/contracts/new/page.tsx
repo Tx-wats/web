@@ -102,6 +102,10 @@ export default function NewContractPage() {
 
   // Draft Restoration State
   const [draftExists, setDraftExists] = useState(false)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const DRAFT_KEY = 'txwatch_new_contract_draft'
   const DRAFT_NETWORKS: string[] = ['mainnet', 'testnet', 'futurenet']
 
@@ -139,7 +143,11 @@ export default function NewContractPage() {
     contractId.trim() ||
     webhookUrl.trim() ||
     webhookSecret.trim() ||
+    webhookFormat !== 'json' ||
+    Object.keys(webhookHeaders).length > 0 ||
     rules.length > 0
+    rules.length > 0 ||
+    hasUnfinishedRule
   )
 
   useEffect(() => {
@@ -151,6 +159,10 @@ export default function NewContractPage() {
   useEffect(() => {
     if (isDirty && !saving) {
       const timer = setTimeout(() => {
+        const headerNames = Object.keys(webhookHeaders)
+    if (isDirty && !saving && !draftExists) {
+      draftTimerRef.current = setTimeout(() => {
+        draftTimerRef.current = null
         sessionStorage.setItem(
           DRAFT_KEY,
           JSON.stringify({
@@ -158,13 +170,33 @@ export default function NewContractPage() {
             contract_id: contractId,
             network,
             webhook_url: webhookUrl,
+            webhook_format: webhookFormat,
+            ...(headerNames.length > 0
+              ? { webhook_header_names: headerNames }
+              : {}),
             rules,
           })
         )
       }, 500)
-      return () => clearTimeout(timer)
+      return () => {
+        if (draftTimerRef.current) {
+          clearTimeout(draftTimerRef.current)
+          draftTimerRef.current = null
+        }
+      }
     }
-  }, [label, contractId, network, webhookUrl, rules, isDirty, saving])
+  }, [
+    label,
+    contractId,
+    network,
+    webhookUrl,
+    webhookFormat,
+    webhookHeaders,
+    rules,
+    isDirty,
+    saving,
+  ])
+  }, [label, contractId, network, webhookUrl, rules, isDirty, saving, draftExists])
 
   function restoreDraft() {
     try {
@@ -186,7 +218,30 @@ export default function NewContractPage() {
       setWebhookUrl(
         typeof draft.webhook_url === 'string' ? draft.webhook_url : ''
       )
+      if (
+        draft.webhook_format === 'json' ||
+        draft.webhook_format === 'slack' ||
+        draft.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(draft.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(draft.webhook_header_names)
+        ? draft.webhook_header_names.filter(
+            (n: unknown): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
       setRules(parsedRules as AlertRule[])
+      setPrefillNotice(
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.'
+      )
     } catch {
       sessionStorage.removeItem(DRAFT_KEY)
       setPrefillNotice(
@@ -197,11 +252,18 @@ export default function NewContractPage() {
   }
 
   function discardDraft() {
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
     sessionStorage.removeItem(DRAFT_KEY)
     setDraftExists(false)
     setLabel('')
     setContractId('')
     setWebhookUrl('')
+    setWebhookFormat('json')
+    setFormatTouched(false)
+    setWebhookHeaders({})
     setRules([])
     setErrors({})
   }
@@ -283,10 +345,35 @@ export default function NewContractPage() {
       const data = JSON.parse(raw) as {
         label?: string
         webhook_url?: string
+        webhook_format?: string
+        webhook_header_names?: unknown
         rules?: AlertRule[]
       }
       if (typeof data.label === 'string') setLabel(data.label)
       if (typeof data.webhook_url === 'string') setWebhookUrl(data.webhook_url)
+      if (
+        data.webhook_format === 'json' ||
+        data.webhook_format === 'slack' ||
+        data.webhook_format === 'discord'
+      ) {
+        setWebhookFormat(data.webhook_format)
+        setFormatTouched(true)
+      }
+      const headerNames = Array.isArray(data.webhook_header_names)
+        ? data.webhook_header_names.filter(
+            (n): n is string => typeof n === 'string' && n.length > 0
+          )
+        : []
+      if (headerNames.length > 0) {
+        setWebhookHeaders(
+          Object.fromEntries(headerNames.map((name) => [name, '']))
+        )
+      }
+      const notices: string[] = [
+        headerNames.length > 0
+          ? `Re-enter your webhook secret and custom header values (${headerNames.join(', ')}).`
+          : 'Re-enter your webhook secret.',
+      ]
       if (Array.isArray(data.rules)) {
         const validRules: AlertRule[] = []
         let dropped = 0
@@ -300,11 +387,12 @@ export default function NewContractPage() {
         }
         setRules(validRules)
         if (dropped > 0) {
-          setPrefillNotice(
+          notices.push(
             `Skipped ${dropped} invalid rule${dropped === 1 ? '' : 's'} from the duplicated contract.`
           )
         }
       }
+      setPrefillNotice(notices.join(' '))
     } catch {
       // ignore malformed pre-fill data
     }
@@ -438,6 +526,18 @@ export default function NewContractPage() {
       return
     }
 
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setErrors((prev) => ({
+        ...prev,
+        rules: isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.',
+      }))
+      setUnfinishedRuleConfirmed(true)
+      rulesRef.current?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+
     setSaving(true)
     const contract: WatchedContract = {
       id: generateId(),
@@ -458,7 +558,8 @@ export default function NewContractPage() {
     if (!result.localSaved) {
       setSaving(false)
       showToast(
-        'Could not save contract: browser storage is full or conflict occurred.',
+        result.error ||
+          'Could not save contract: browser storage is full or conflict occurred.',
         'error'
       )
       return
@@ -511,6 +612,7 @@ export default function NewContractPage() {
                 type="button"
                 onClick={() => {
                   setShowDiscardModal(false)
+                  discardDraft()
                   navigateBack()
                 }}
                 className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
@@ -880,7 +982,15 @@ export default function NewContractPage() {
             >
               Alert Rules
             </span>
-            <RuleBuilder rules={rules} onChange={setRules} />
+            <RuleBuilder
+              rules={rules}
+              onChange={setRules}
+              onDraftStateChange={(unfinished, editing) => {
+                setHasUnfinishedRule(unfinished)
+                setIsEditingRule(editing)
+                if (!unfinished) setUnfinishedRuleConfirmed(false)
+              }}
+            />
             {errors.rules && (
               <FieldMessage kind="error" id={rulesErrorId} className="mt-1">
                 {errors.rules}

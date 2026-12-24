@@ -344,8 +344,7 @@ export const TEST_CONTRACT_ID =
 export function describeRule(rule: AlertRule): string {
   switch (rule.type) {
     case 'LargeTransfer':
-      return `${rule.type} (over ${formatThresholdXlm(rule.threshold_xlm)} XLM)`
-      return `${rule.type} (over ${rule.threshold_xlm} ${largeTransferAssetLabel(rule)})`
+      return `${rule.type} (over ${formatThresholdXlm(rule.threshold_xlm)} ${largeTransferAssetLabel(rule)})`
     case 'FunctionCalled':
       return `${rule.type} (${rule.function_name.trim()})`
     case 'AdminFunctionCalled':

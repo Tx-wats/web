@@ -99,10 +99,16 @@ export function parseAlertRule(value: unknown): AlertRule | null {
   const base: AlertRuleBase =
     typeof r.enabled === 'boolean' ? { enabled: r.enabled } : {}
   switch (r.type) {
-    case 'LargeTransfer':
+    case 'LargeTransfer': {
+      const asset =
+        typeof r.asset === 'string' && r.asset.trim() ? r.asset : undefined
+      const decimals =
+        typeof r.decimals === 'number' && Number.isInteger(r.decimals)
+          ? r.decimals
+          : undefined
       if (
         typeof r.threshold_xlm !== 'number' ||
-        validateThresholdNumber(r.threshold_xlm) !== null
+        validateThresholdNumber(r.threshold_xlm, asset, decimals) !== null
       )
         return null
       if (
@@ -125,6 +131,7 @@ export function parseAlertRule(value: unknown): AlertRule | null {
         ...(r.asset !== undefined ? { asset: (r.asset as string).trim() } : {}),
         ...(r.decimals !== undefined ? { decimals: r.decimals as number } : {}),
       }
+    }
     case 'AdminFunctionCalled': {
       if (
         !Array.isArray(r.function_names) ||

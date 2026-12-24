@@ -15,6 +15,7 @@ import { sanitizeAdminFunctionNames } from '@/lib/soroban'
 import { generateId } from '@/lib/id'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 import { validateAlertPayload } from '@/lib/alertSource'
+import { MAX_RULES_PER_CONTRACT } from '@/lib/storage'
 
 /** Export file format, aligned with WatchedContract (uses contract_id, not address). */
 export interface ContractsSnapshot {
@@ -79,6 +80,9 @@ export const MAX_LABEL_LENGTH = 100
 
 const NETWORKS: Network[] = ['mainnet', 'testnet', 'futurenet']
 
+/** Maximum number of function names allowed per AdminCall rule. */
+export const MAX_ADMIN_FUNCTION_NAMES = 20
+
 /**
  * Validates and de-duplicates a list of function names using the shared
  * Soroban symbol rules (32-char limit, valid symbol characters).
@@ -88,6 +92,9 @@ function normalizeFunctionNames(names: string[]): string[] | string {
   const { valid, invalid } = sanitizeAdminFunctionNames(names)
   if (invalid.length > 0) {
     return `invalid function name(s): ${invalid.map((n) => `"${n}"`).join(', ')}`
+  }
+  if (valid.length > MAX_ADMIN_FUNCTION_NAMES) {
+    return `too many function names: maximum is ${MAX_ADMIN_FUNCTION_NAMES} per admin rule (got ${valid.length})`
   }
   return valid
 }
@@ -217,6 +224,15 @@ function validateRule(rule: unknown): AlertRule | string {
       )
         return 'asset must be a code (1-12 letters/digits) or a token contract ID'
       return 'invalid LargeTransfer rule'
+      const asset =
+        typeof (rule as { asset?: unknown }).asset === 'string'
+          ? (rule as { asset?: string }).asset
+          : undefined
+      const decimals =
+        typeof (rule as { decimals?: unknown }).decimals === 'number'
+          ? (rule as { decimals?: number }).decimals
+          : undefined
+      return `invalid threshold_xlm: ${validateThresholdNumber(threshold, asset, decimals) ?? 'must be a valid number'}`
     }
     if (type === 'AdminFunctionCalled') {
       const names = (rule as { function_names?: unknown }).function_names
@@ -278,6 +294,9 @@ export function validateContractEntry(
     return 'invalid webhook_headers: must be a map of up to 5 valid header names to values'
   }
   if (!Array.isArray(e.rules)) return 'rules must be an array'
+  if (e.rules.length > MAX_RULES_PER_CONTRACT) {
+    return `too many rules: maximum is ${MAX_RULES_PER_CONTRACT} per contract (got ${e.rules.length})`
+  }
   const rules: AlertRule[] = []
   for (const rule of e.rules) {
     const result = validateRule(rule)

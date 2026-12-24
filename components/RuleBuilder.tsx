@@ -74,8 +74,10 @@ function parseFunctionNames(raw: string): string[] {
  */
 function ruleKey(rule: AlertRule): string {
   switch (rule.type) {
-    case 'LargeTransfer':
-      return `${rule.type}:${rule.threshold_xlm}:${rule.asset?.trim() ?? 'XLM'}`
+    case 'LargeTransfer': {
+      const asset = (rule.asset?.trim() || 'XLM').toUpperCase()
+      return `${rule.type}:${rule.threshold_xlm}:${asset}:${rule.decimals ?? ''}`
+    }
     case 'FunctionCalled':
       return `${rule.type}:${rule.function_name.trim()}`
     case 'AdminFunctionCalled':
@@ -95,12 +97,15 @@ interface RuleBuilderProps {
     rules: AlertRule[],
     action: 'add' | 'update' | 'remove'
   ) => void
+  /** Optional callback fired when the user has unfinished rule input or is editing a rule. */
+  onDraftStateChange?: (hasUnfinishedRule: boolean, isEditing: boolean) => void
 }
 
 export default function RuleBuilder({
   rules,
   onChange,
   onRulesChanged,
+  onDraftStateChange,
 }: RuleBuilderProps) {
   const idPrefix = useId()
   // Draft fields are held as raw text per type, so switching type never leaves stale fields.
@@ -114,6 +119,20 @@ export default function RuleBuilder({
   const [error, setError] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
   const [showPresets, setShowPresets] = useState(false)
+
+  const isEditing = editingIndex !== null
+  const hasTypedDraft =
+    (draftType === 'LargeTransfer' &&
+      (thresholdText.trim() !== '' ||
+        assetText.trim() !== 'XLM' ||
+        decimalsText.trim() !== '')) ||
+    (draftType === 'FunctionCalled' && functionName.trim() !== '') ||
+    (draftType === 'AdminFunctionCalled' && functionNamesText.trim() !== '')
+  const hasUnfinishedRule = isEditing || hasTypedDraft
+
+  useEffect(() => {
+    onDraftStateChange?.(hasUnfinishedRule, isEditing)
+  }, [hasUnfinishedRule, isEditing, onDraftStateChange])
   const thresholdInputRef = useRef<HTMLInputElement>(null)
   const functionNameInputRef = useRef<HTMLInputElement>(null)
   const functionNamesInputRef = useRef<HTMLInputElement>(null)
@@ -191,17 +210,13 @@ export default function RuleBuilder({
   function buildRule(): AlertRule | null {
     switch (draftType) {
       case 'LargeTransfer': {
-        // Validate the raw text: a parsed number loses precision information.
-        const result = validateThreshold(thresholdText)
-        if (!result.ok) {
-          setError(result.error)
-          return null
-        }
         const asset = assetText.trim()
         if (!asset || asset.toUpperCase() === 'XLM') {
           return { type: 'LargeTransfer', threshold_xlm: result.value }
         }
         if (!isValidAlertAsset(asset)) {
+        const isXlm = !asset || asset.toUpperCase() === 'XLM'
+        if (!isXlm && !/^[A-Za-z0-9]{1,12}$/.test(asset) && !isValidContractId(asset)) {
           setError(
             'Asset must be a code (1-12 letters/digits) or a token contract ID'
           )
@@ -209,6 +224,15 @@ export default function RuleBuilder({
         }
         const decimals =
           decimalsText.trim() === '' ? undefined : Number(decimalsText)
+        // Validate the raw text: a parsed number loses precision information.
+        const result = validateThreshold(thresholdText, asset, decimals)
+        if (!result.ok) {
+          setError(result.error)
+          return null
+        }
+        if (isXlm) {
+          return { type: 'LargeTransfer', threshold_xlm: result.value }
+        }
         if (
           decimals !== undefined &&
           (!Number.isInteger(decimals) || decimals < 0 || decimals > 18)
@@ -270,6 +294,7 @@ export default function RuleBuilder({
         functionNamesInputRef.current?.focus()
       return
     }
+    const isEditing = editingIndex !== null
     const overlap = findOverlappingRule(built, rules, editingIndex)
     if (editingIndex !== null) {
       if (isDuplicate(built, rules, editingIndex)) {
@@ -304,10 +329,17 @@ export default function RuleBuilder({
     resetDraft()
     // Non-blocking: the rule is saved, but tell the user it overlaps another (#446)
     if (overlap) {
+      const verb = isEditing ? 'Updated' : 'Added'
       setWarning(
-        `Added, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
+        `${verb}, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
       )
     }
+  }
+
+  function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    addRule()
   }
 
   function applyPreset(presetRules: AlertRule[]) {
@@ -331,6 +363,16 @@ export default function RuleBuilder({
     const updated = [...rules, ...toAdd]
     onChange(updated)
     onRulesChanged?.(updated, 'add')
+    let overlap: AlertRule | undefined
+    for (let i = 0; i < toAdd.length; i++) {
+      overlap = findOverlappingRule(toAdd[i], [...rules, ...toAdd.slice(0, i)])
+      if (overlap) break
+    }
+    if (overlap) {
+      setWarning(
+        `Added, but this overlaps with existing rule "${[getRuleMeta(overlap.type).label, formatRuleSummary(overlap)].filter(Boolean).join(': ')}" - the same transaction may trigger both alerts`
+      )
+    }
   }
 
   function startEdit(index: number) {
@@ -471,6 +513,7 @@ export default function RuleBuilder({
                 setThresholdText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
             {hasThresholdHint && (
@@ -495,6 +538,7 @@ export default function RuleBuilder({
                 setAssetText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
             <datalist id={`${idPrefix}-asset-options`}>
@@ -514,6 +558,7 @@ export default function RuleBuilder({
                   setDecimalsText(e.target.value)
                   clearMessages()
                 }}
+                onKeyDown={handleFieldKeyDown}
                 className="mt-2 w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
               />
             )}
@@ -540,6 +585,7 @@ export default function RuleBuilder({
                 setFunctionName(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -566,6 +612,7 @@ export default function RuleBuilder({
                 setFunctionNamesText(e.target.value)
                 clearMessages()
               }}
+              onKeyDown={handleFieldKeyDown}
               className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
