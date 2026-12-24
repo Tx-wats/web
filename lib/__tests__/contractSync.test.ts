@@ -326,4 +326,24 @@ describe('contractSync', () => {
     expect(urls[0]).toContain('cursor=cur-1')
     expect(getContracts().map((x) => x.id).sort()).toEqual(['p1', 'p2'])
   })
+
+  it('syncSaveContract catches DuplicateContractError and never throws', async () => {
+    vi.spyOn(storage, 'saveContract').mockImplementationOnce(() => {
+      throw new storage.DuplicateContractError(c('a').contract_id, 'testnet')
+    })
+    const result = await syncSaveContract(c('a'), true)
+    expect(result.ok).toBe(false)
+    expect(result.localSaved).toBe(false)
+    expect(result.error).toBeTruthy()
+  })
+
+  it('syncSaveContract catches MaxRulesPerContractError and never throws', async () => {
+    vi.spyOn(storage, 'saveContract').mockImplementationOnce(() => {
+      throw new storage.MaxRulesPerContractError(50)
+    })
+    const result = await syncSaveContract(c('a'), true)
+    expect(result.ok).toBe(false)
+    expect(result.localSaved).toBe(false)
+    expect(result.error).toBeTruthy()
+  })
 })

@@ -41,7 +41,8 @@ function isValidAlert(value: unknown): value is AlertPayload {
   return (
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
-    typeof value.timestamp === 'number'
+    typeof value.timestamp === 'number' &&
+    (value.asset === undefined || typeof value.asset === 'string')
   )
 }
 
@@ -469,8 +470,7 @@ export function addContract(contract: WatchedContract) {
 export function replaceContracts(list: WatchedContract[]): boolean {
   const normalized = list.map((c) => ({ ...c, enabled: c.enabled ?? true }))
 
-  // Reject duplicates within the incoming list (e.g. import/restore with
-  // the same contract_id+network appearing more than once).
+  // Reject duplicates and rule-limit violations within the incoming list.
   const seen = new Set<string>()
   for (const c of normalized) {
     const key = `${c.contract_id}::${c.network}`
@@ -478,6 +478,9 @@ export function replaceContracts(list: WatchedContract[]): boolean {
       throw new DuplicateContractError(c.contract_id, c.network)
     }
     seen.add(key)
+    if (Array.isArray(c.rules) && c.rules.length > MAX_RULES_PER_CONTRACT) {
+      throw new MaxRulesPerContractError(c.id, c.rules.length, MAX_RULES_PER_CONTRACT)
+    }
   }
 
   return save(CONTRACTS_KEY, normalized)

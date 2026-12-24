@@ -82,7 +82,7 @@ export function exportCSV(
     a.rule_triggered,
     a.transaction_hash,
     a.function_name ?? 'N/A',
-    a.amount !== undefined ? formatAmount(a.amount) : 'N/A',
+    a.amount !== undefined ? formatAmount(a.amount, a.asset) : 'N/A',
   ])
   const csv = buildCSV(headers, rows)
   const blob = new Blob([csv], { type: 'text/csv' })
@@ -162,14 +162,19 @@ export default function WebhookLog({
     range === 'custom' && customFrom && customTo && customFrom > customTo
   )
 
+  const baseAlerts = useMemo(
+    () => (showTestDeliveries ? alerts : alerts.filter((a) => !a.is_test)),
+    [alerts, showTestDeliveries]
+  )
+
   const ruleCounts = useMemo(() => {
     const counts = new Map<AlertRuleType, number>()
-    for (const a of alerts) {
+    for (const a of baseAlerts) {
       const type = a.rule_triggered as AlertRuleType
       counts.set(type, (counts.get(type) ?? 0) + 1)
     }
     return counts
-  }, [alerts])
+  }, [baseAlerts])
 
   const presentRuleTypes = ruleTypes.filter((type) => ruleCounts.has(type))
 
@@ -246,7 +251,7 @@ export default function WebhookLog({
     if (typeof window === 'undefined') return
     // Start from the live URL so unrelated params, the hash and history.state survive.
     const params = new URLSearchParams(window.location.search)
-    for (const key of ['rule', 'q', 'range', 'from', 'to', 'sort', 'page'])
+    for (const key of ['rule', 'test', 'q', 'range', 'from', 'to', 'sort', 'page'])
       params.delete(key)
     if (selectedFilter) params.set('rule', selectedFilter)
     if (showTestDeliveries) params.set('test', '1')
@@ -300,7 +305,7 @@ export default function WebhookLog({
               : 'border border-zinc-700 text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          All Rules ({alerts.length})
+          All Rules ({baseAlerts.length})
         </button>
         {presentRuleTypes.map((type) => (
           <button
@@ -493,8 +498,7 @@ export default function WebhookLog({
                     </td>
                     <td className="py-3 pr-4 text-zinc-400">
                       {alert.amount !== undefined
-                        ? `${formatAmount(alert.amount)} XLM`
-                        ? formatAmount(alert.amount)
+                        ? formatAmount(alert.amount, alert.asset)
                         : 'N/A'}
                     </td>
                     <td className="py-3 text-right">

@@ -37,4 +37,20 @@ describe('findOverlappingRule', () => {
       findOverlappingRule({ type: 'AnyTransaction' }, [admin], 0)
     ).toBeUndefined()
   })
+  it('flags LargeTransfer rules sharing the same normalized asset', () => {
+    const usdc: AlertRule = {
+      type: 'LargeTransfer',
+      threshold_xlm: 1000,
+      asset: 'USDC',
+    }
+    expect(
+      findOverlappingRule(
+        { type: 'LargeTransfer', threshold_xlm: 5000, asset: 'usdc' },
+        [usdc]
+      )
+    ).toBe(usdc)
+    expect(
+      findOverlappingRule({ type: 'LargeTransfer', threshold_xlm: 500 }, [usdc])
+    ).toBeUndefined()
+  })
 })

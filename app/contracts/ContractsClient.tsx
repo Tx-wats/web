@@ -313,9 +313,11 @@ export default function ContractsClient() {
       .length
   }, [selectedIds])
 
-  const allPaginatedSelected =
-    paginated.length > 0 &&
-    paginated.every((contract) => selectedIds.includes(contract.id))
+  const visibleContracts = viewMode === 'grouped' ? filtered : paginated
+
+  const allVisibleSelected =
+    visibleContracts.length > 0 &&
+    visibleContracts.every((contract) => selectedIds.includes(contract.id))
 
   const toggleSelectionMode = () => {
     setSelectionMode((prev) => {
@@ -330,14 +332,14 @@ export default function ContractsClient() {
     )
   }
 
-  const toggleSelectPage = () => {
-    if (allPaginatedSelected) {
-      const paginatedIds = new Set(paginated.map((c) => c.id))
-      setSelectedIds((prev) => prev.filter((id) => !paginatedIds.has(id)))
+  const toggleSelectVisible = () => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(visibleContracts.map((c) => c.id))
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)))
     } else {
       setSelectedIds((prev) => {
         const next = new Set(prev)
-        for (const contract of paginated) next.add(contract.id)
+        for (const contract of visibleContracts) next.add(contract.id)
         return Array.from(next)
       })
     }
@@ -907,10 +909,16 @@ export default function ContractsClient() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={toggleSelectPage}
+                onClick={toggleSelectVisible}
                 className="text-sm font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
               >
-                {allPaginatedSelected ? 'Deselect page' : 'Select page'}
+                {viewMode === 'grouped'
+                  ? allVisibleSelected
+                    ? 'Deselect all'
+                    : 'Select all'
+                  : allVisibleSelected
+                    ? 'Deselect page'
+                    : 'Select page'}
               </button>
               <span className="text-sm text-zinc-400">
                 {selectedIds.length} selected
@@ -935,7 +943,7 @@ export default function ContractsClient() {
               </button>
             </div>
           </div>
-          {allPaginatedSelected &&
+          {allVisibleSelected &&
             selectedIds.length < filtered.length &&
             viewMode === 'flat' && (
               <div className="text-sm text-zinc-300 bg-indigo-500/10 border border-indigo-500/20 px-3 py-2 rounded flex items-center justify-center">

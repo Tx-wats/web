@@ -731,7 +731,10 @@ components:
           description: Present for `FunctionCalled` / `AdminFunctionCalled` alerts.
         amount:
           type: number
-          description: Present for `LargeTransfer` alerts (XLM transferred).
+          description: Present for `LargeTransfer` alerts (amount transferred).
+        asset:
+          type: string
+          description: Optional asset code (e.g. `XLM`, `USDC`) or token contract ID; omitted when unknown.
         timestamp:
           type: integer
           format: int64
