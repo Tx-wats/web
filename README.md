@@ -499,3 +499,11 @@ Apache License 2.0. See [LICENSE](./LICENSE) for the full text.
 ## Security
 
 Please report vulnerabilities using the private process in [SECURITY.md](./SECURITY.md).
+
+## Handsoff notes
+
+<!-- handsoff-issue-336 -->
+- #336: `saveContract` Declares `const updated` Twice
+
+<!-- handsoff-issue-339 -->
+- #339: `app/contracts/ContractsClient.tsx` Fails to Parse at Line 191
