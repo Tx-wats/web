@@ -1,12 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import ContractImportExport from '@/components/ContractImportExport'
 import RetentionSetting from '@/components/RetentionSetting'
 import ApiKeySetting from '@/components/ApiKeySetting'
 import NotificationToggle from '@/components/NotificationToggle'
 import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storageKeys'
-import { getApiKey, setApiKey, clearApiKey, isRemembered, setRemembered, testConnection } from '@/lib/api'
 
 export default function SettingsPage() {
   const [apiKey, setApiKeyState] = useState('')

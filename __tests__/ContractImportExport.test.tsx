@@ -476,4 +476,40 @@ describe('ContractImportExport', () => {
       expect(alerts[0].network).toBe('testnet')
     })
   })
+
+  it('keeps alerts when a contract is replaced by itself in replace mode', async () => {
+    localStorage.setItem(
+      'txwatch:alerts',
+      JSON.stringify([
+        {
+          id: 'a1',
+          contract_id: CID,
+          network: 'testnet',
+          type: 'AnyTransaction',
+          created_at: 1,
+        },
+      ])
+    )
+    render(<ContractImportExport />)
+    upload(JSON.stringify({ version: 1, contracts: [entry()] }))
+    fireEvent.click(await screen.findByText('Apply import'))
+    await waitFor(() => expect(getContracts()).toHaveLength(1))
+
+    upload(JSON.stringify({ version: 1, contracts: [entry()] }))
+    await screen.findByTestId('import-preview')
+    fireEvent.click(screen.getByLabelText('Replace all existing'))
+    fireEvent.click(screen.getByText('Apply import'))
+    fireEvent.click(await screen.findByText('Confirm replace'))
+
+    await waitFor(() => {
+      const contracts = getContracts()
+      expect(contracts).toHaveLength(1)
+      expect(contracts[0].contract_id).toBe(CID)
+      expect(contracts[0].network).toBe('testnet')
+    })
+    const alerts = JSON.parse(localStorage.getItem('txwatch:alerts') || '[]')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].contract_id).toBe(CID)
+    expect(alerts[0].network).toBe('testnet')
+  })
 })

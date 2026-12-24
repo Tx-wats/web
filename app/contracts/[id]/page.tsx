@@ -9,6 +9,7 @@ import {
   syncSaveContract,
   syncDeleteContract,
   isConflictError,
+  refreshContracts,
 } from '@/lib/contractSync'
 import {
   getContract,
@@ -78,11 +79,16 @@ export default function ContractDetailPage({
   const [contract, setContract] = useState<WatchedContract | null>(null)
   const [alerts, setAlerts] = useState<AlertPayload[]>([])
   const [mounted, setMounted] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [apiError, setApiError] = useState<string | null>(null)
   const [contractNotFound, setContractNotFound] = useState(false)
   const [showDelete, setShowDelete] = useState(false)
   const [showEditRules, setShowEditRules] = useState(false)
   const [editedRules, setEditedRules] = useState<AlertRule[]>([])
   const [rulesError, setRulesError] = useState<string | null>(null)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   const [conflict, setConflict] = useState<{
     local: WatchedContract
@@ -142,15 +148,44 @@ export default function ContractDetailPage({
   )
 
   useEffect(() => {
+    let cancelled = false
     const c = getContract(params.id)
-    if (!c) {
-      setContractNotFound(true)
+    if (c) {
+      setContract(c)
+      setAlerts(getAlerts(c.contract_id))
       setMounted(true)
       return
     }
-    setContract(c)
-    setAlerts(getAlerts(c.contract_id))
+
+    setLoading(true)
+    setApiError(null)
+    setContractNotFound(false)
     setMounted(true)
+
+    refreshContracts()
+      .then((res) => {
+        if (cancelled) return
+        const remote = res.contracts.find((item) => item.id === params.id) ?? getContract(params.id)
+        if (remote) {
+          setContract(remote)
+          setAlerts(getAlerts(remote.contract_id))
+        } else if (res.error) {
+          setApiError(res.error)
+        } else {
+          setContractNotFound(true)
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        setApiError('Failed to reach the API')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [params.id])
 
   useEffect(() => {
@@ -187,6 +222,8 @@ export default function ContractDetailPage({
     }
   }, [contract])
 
+  const lastPersistError = useRef<string | undefined>(undefined)
+
   /**
    * Saves locally and syncs. Returns false when local storage failed or the
    * server reported a conflicting edit (409/412), in which case the caller
@@ -196,6 +233,7 @@ export default function ContractDetailPage({
     updated: WatchedContract,
     source: 'rules' | 'metadata' | 'toggle' = 'toggle'
   ): Promise<boolean> {
+    lastPersistError.current = undefined
     const run = syncSaveContract(updated, false)
     inFlightSaves.current.add(run)
     let result
@@ -204,7 +242,10 @@ export default function ContractDetailPage({
     } finally {
       inFlightSaves.current.delete(run)
     }
-    if (!result.localSaved) return false
+    if (!result.localSaved) {
+      lastPersistError.current = result.error
+      return false
+    }
     if (isConflictError(result)) {
       const server = (result as { server?: WatchedContract }).server
       if (server) {
@@ -262,9 +303,16 @@ export default function ContractDetailPage({
       if (inFlightSaves.current.size > 0) {
         await Promise.allSettled(Array.from(inFlightSaves.current))
       }
+      const result = await syncDeleteContract(params.id)
+      if (!result.ok) {
+        showToast('Could not delete contract on the server', 'error')
+        return
+      }
       trackEvent('contract_deleted', { contractId: params.id })
-      await syncDeleteContract(params.id)
       router.push('/contracts')
+      showToast('Contract deleted', 'success')
+    } catch {
+      showToast('Could not delete contract on the server', 'error')
     } finally {
       setDeleting(false)
     }
@@ -273,11 +321,16 @@ export default function ContractDetailPage({
   function handleDuplicate() {
     if (!contract) return
     try {
+      const headerNames = Object.keys(contract.webhook_headers ?? {})
       sessionStorage.setItem(
         'txwatch_duplicate_contract',
         JSON.stringify({
           label: `${contract.label} (copy)`,
           webhook_url: contract.webhook_url,
+          webhook_format: contract.webhook_format,
+          ...(headerNames.length > 0
+            ? { webhook_header_names: headerNames }
+            : {}),
           rules: contract.rules,
         })
       )
@@ -298,15 +351,32 @@ export default function ContractDetailPage({
   }
 
   async function saveRules() {
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setRulesError(
+        isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.'
+      )
+      setUnfinishedRuleConfirmed(true)
+      return
+    }
     if (editedRules.length === 0) {
       setRulesError('Add at least one rule')
       return
     }
-    const updated = { ...contract!, rules: editedRules, updated_at: Date.now() }
+    const latest = getContract(params.id) ?? contract!
+    if (JSON.stringify(latest.rules) !== JSON.stringify(contract!.rules)) {
+      showToast(
+        'Rules were updated elsewhere since you opened this form; saving your changes.',
+        'info'
+      )
+    }
+    const updated = { ...latest, rules: editedRules, updated_at: Date.now() }
     if (!(await persist(updated, 'rules'))) {
       if (!conflict) {
         setRulesError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
@@ -320,17 +390,19 @@ export default function ContractDetailPage({
   }
 
   async function toggleRule(index: number) {
-    const rules = contract!.rules.map((r, i) =>
+    const latest = getContract(params.id) ?? contract!
+    const rules = latest.rules.map((r, i) =>
       i === index ? { ...r, enabled: !isRuleEnabled(r) } : r
     )
-    const updated = { ...contract!, rules, updated_at: Date.now() }
+    const updated = { ...latest, rules, updated_at: Date.now() }
     if (await persist(updated, 'toggle')) setContract(updated)
   }
 
   async function toggleContractPause() {
-    const isEnabled = contract?.enabled ?? true
+    const latest = getContract(params.id) ?? contract!
+    const isEnabled = latest.enabled ?? true
     const updated = {
-      ...contract!,
+      ...latest,
       enabled: !isEnabled,
       updated_at: Date.now(),
     }
@@ -342,7 +414,10 @@ export default function ContractDetailPage({
   }
 
   function hasUnsavedRuleChanges(): boolean {
-    return JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    return (
+      hasUnfinishedRule ||
+      JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    )
   }
 
   function handleCancelEdit() {
@@ -447,6 +522,24 @@ export default function ContractDetailPage({
 
     let updated: WatchedContract = {
       ...contract!,
+    const latest = getContract(params.id) ?? contract!
+    const metadataChangedElsewhere =
+      latest.label !== contract!.label ||
+      latest.webhook_url !== contract!.webhook_url ||
+      latest.network !== contract!.network ||
+      latest.webhook_secret !== contract!.webhook_secret ||
+      JSON.stringify(latest.webhook_headers) !==
+        JSON.stringify(contract!.webhook_headers) ||
+      latest.webhook_format !== contract!.webhook_format
+    if (metadataChangedElsewhere) {
+      showToast(
+        'Contract details were updated elsewhere since you opened this form; saving your changes.',
+        'info'
+      )
+    }
+
+    const updated: WatchedContract = {
+      ...latest,
       label: trimmedLabel,
       webhook_url: trimmedWebhookUrl,
       network: editedNetwork,
@@ -466,7 +559,8 @@ export default function ContractDetailPage({
     if (!(await persist(updated, 'metadata'))) {
       if (!conflict) {
         setMetadataError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
@@ -516,6 +610,73 @@ export default function ContractDetailPage({
 
   if (!mounted) return null
 
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-3" role="status" aria-live="polite">
+          <div className="flex justify-center">
+            <svg
+              className="w-8 h-8 text-indigo-400 animate-spin"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+              />
+            </svg>
+          </div>
+          <p className="text-sm text-zinc-400">Loading contract…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (apiError) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-4 max-w-sm">
+          <div className="flex justify-center">
+            <svg
+              className="w-16 h-16 text-amber-500/80"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.5}
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+              />
+            </svg>
+          </div>
+          <h2 className="text-xl font-semibold text-zinc-100">
+            Unable to Reach Server
+          </h2>
+          <p className="text-sm text-zinc-400">
+            Could not load this contract because the API is currently unreachable.
+          </p>
+          <button
+            onClick={() => router.push('/contracts')}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Back to Contracts
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   if (contractNotFound) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
@@ -531,7 +692,7 @@ export default function ContractDetailPage({
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 strokeWidth={1.5}
-                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
           </div>
@@ -850,7 +1011,15 @@ export default function ContractDetailPage({
       {/* Edit Rules Modal */}
       <Modal open={showEditRules} onClose={handleCancelEdit} title="Edit Rules">
         <div className="space-y-4">
-          <RuleBuilder rules={editedRules} onChange={setEditedRules} />
+          <RuleBuilder
+            rules={editedRules}
+            onChange={setEditedRules}
+            onDraftStateChange={(unfinished, editing) => {
+              setHasUnfinishedRule(unfinished)
+              setIsEditingRule(editing)
+              if (!unfinished) setUnfinishedRuleConfirmed(false)
+            }}
+          />
           {rulesError && <p className="text-sm text-red-400">{rulesError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button

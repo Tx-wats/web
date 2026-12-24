@@ -13,6 +13,7 @@
         "caughtErrorsIgnorePattern": "^_"
       }
     ],
-    "react-hooks/rules-of-hooks": "error"
+    "react-hooks/rules-of-hooks": "error",
+    "no-unreachable": "error"
   }
 }
