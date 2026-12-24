@@ -6,8 +6,13 @@
 
 The limit is keyed on the client address resolved by `lib/clientIp.ts`:
 
-- The socket address (`req.ip`) is used by default. `X-Forwarded-For` is
-  ignored, because clients can set it to anything.
+- With `TRUSTED_PROXY_HOPS` unset (`0`), the limiter tries to use the socket
+  address (`req.ip`). Note that Next.js 14 route handlers running under
+  `next start` do not populate `req.ip`, so in that setup no client address
+  is available and every request falls into a single shared bucket. Ten
+  requests from anyone then block all clients for a minute.
+- `X-Forwarded-For` is ignored unless `TRUSTED_PROXY_HOPS` is set, because
+  clients can set it to anything.
 - Behind a reverse proxy or load balancer, set `TRUSTED_PROXY_HOPS` to the
   number of proxies between the internet and the app. Each trusted proxy
   appends the address it received the request from, so the client is the
@@ -24,6 +29,20 @@ Set it only when the proxies in front overwrite or append to
 `X-Forwarded-For`. If the app is reachable without the proxy, a client can
 bypass the proxy and spoof the header, so leave it unset in that case.
 Invalid values are treated as `0`.
+
+### Self-hosted deployments
+
+Because `req.ip` is not available under `next start`, a self-hosted
+deployment that is not behind a proxy cannot key limits per client. Either:
+
+- put the app behind a reverse proxy that appends `X-Forwarded-For` and set
+  `TRUSTED_PROXY_HOPS` accordingly (recommended), or
+- accept the shared bucket, which means the limit applies to all clients
+  together rather than per client.
+
+When no client address can be resolved, the limiter logs a warning once per
+process so the misconfiguration is visible in the logs. The warning is not
+repeated for every request.
 
 ## Shared store across instances
 

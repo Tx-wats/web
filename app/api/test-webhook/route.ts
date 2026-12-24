@@ -9,7 +9,6 @@ import { TEST_PAYLOAD_MAX_SKEW_MS, parseCanonicalTestPayload } from '@/lib/api'
 import type { LookupAddress } from 'node:dns'
 import { isWebhookFormat, type WebhookFormat } from '@/types'
 import { selectTestDeliveryHeaders } from '@/lib/webhookHeaders'
-import { classifyHost, isIpLiteral } from '@/lib/ipRanges'
 import { createRateLimiter } from '@/lib/rateLimit'
 import { getClientIp, trustedProxyHops } from '@/lib/clientIp'
 import {
@@ -19,6 +18,7 @@ import {
   redirectTarget,
   resolvePublicAddresses,
 } from '@/lib/webhookProxy'
+import { WEBHOOK_URL_MESSAGES, validateWebhookUrl } from '@/lib/stellar'
 
 /**
  * Request bodies are small ({ url, body, signature, format, payload, headers }).
@@ -113,6 +113,13 @@ export async function POST(req: NextRequest) {
     signedAt = parseSignatureTimestamp(signature)
     if (signedAt === null) return fail(400, 'Invalid signature')
   }
+  const parsedPayload =
+    typeof body === 'string'
+      ? parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+          now,
+        })
+      : null
+  if (!parsedPayload) {
   if (
     typeof body !== 'string' ||
     !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
@@ -147,11 +154,24 @@ export async function POST(req: NextRequest) {
     return fail(400, 'Invalid signature')
   }
 
+  // Enforce the same URL policy as the form (#620): no credentials in the
+  // URL (Node would turn them into an Authorization header) and no plain
+  // http on mainnet. The network comes from the payload, then the request.
+  const network =
+    (parsedPayload as { network?: unknown }).network ?? data.network
+  const urlCheck = validateWebhookUrl(
+    url,
+    typeof network === 'string' ? network : undefined
+  )
+  if (!urlCheck.valid) {
+    return fail(400, WEBHOOK_URL_MESSAGES[urlCheck.reason])
+  }
+
   let parsedUrl: URL
   try {
     parsedUrl = new URL(url)
   } catch {
-    return fail(400, 'Invalid URL format')
+    return fail(400, WEBHOOK_URL_MESSAGES.invalid_url)
   }
   if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
     return fail(400, 'Only http and https protocols are supported')
