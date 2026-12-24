@@ -6,7 +6,6 @@ import {
   parseSignatureTimestamp,
 } from '@/lib/webhookSignature'
 import { TEST_PAYLOAD_MAX_SKEW_MS, parseCanonicalTestPayload } from '@/lib/api'
-import { classifyHost, isIpLiteral } from '@/lib/ipRanges'
 import type { LookupAddress } from 'node:dns'
 import { isWebhookFormat, type WebhookFormat } from '@/types'
 import { selectTestDeliveryHeaders } from '@/lib/webhookHeaders'
@@ -121,6 +120,12 @@ export async function POST(req: NextRequest) {
         })
       : null
   if (!parsedPayload) {
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload, {
+      now,
+    })
+  ) {
     // Distinguish a stale/future payload so the user can check their clock.
     const stale =
       typeof body === 'string' &&

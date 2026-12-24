@@ -187,4 +187,46 @@ describe('POST /api/test-webhook URL policy (#620)', () => {
     expect(res.status).toBe(200)
     expect(deliver).toHaveBeenCalledTimes(1)
   })
+describe('POST /api/test-webhook LargeTransfer payload (#608)', () => {
+  const post = async (threshold: number) => {
+    const text = JSON.stringify({
+      url: 'https://hooks.example.com/x',
+      body: JSON.stringify(
+        buildTestWebhookPayload({
+          contractId: CID,
+          network: 'testnet',
+          threshold,
+        })
+      ),
+    })
+    const req = {
+      headers: new Headers({
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-for': `192.0.2.${++ip}`,
+      }),
+      text: async () => text,
+    } as unknown as NextRequest
+    deliver.mockResolvedValueOnce({ status: 200, location: null, bodySnippet: null })
+    const res = await POST(req)
+    return { res, body: await res.json() }
+  }
+
+  it.each([
+    ['smallest', 1],
+    ['largest', 1_000_000_000],
+  ])(
+    'sends an amount strictly above the %s allowed threshold',
+    async (_label, threshold) => {
+      const { res, body } = await post(threshold)
+      expect(res.status).toBe(200)
+      expect(body.ok).toBe(true)
+      expect(deliver).toHaveBeenCalledTimes(1)
+      const sent = JSON.parse(String(deliver.mock.calls[0][1]))
+      const amount = Number(sent.amount)
+      expect(Number.isFinite(amount)).toBe(true)
+      expect(amount).toBeGreaterThan(threshold)
+      // Respects the rule's precision: at most 7 decimal places.
+      expect(String(sent.amount)).toMatch(/^\d+(\.\d{1,7})?$/)
+    }
+  )
 })

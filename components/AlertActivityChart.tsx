@@ -250,6 +250,7 @@ export default function AlertActivityChart(props: AlertActivityChartProps) {
         <span className="text-zinc-500">Group by:</span>
         <button
           type="button"
+          aria-pressed={groupBy === 'network'}
           onClick={() => setGroupBy('network')}
           className={`px-2.5 py-1 rounded-md transition-colors ${
             groupBy === 'network'
@@ -261,6 +262,7 @@ export default function AlertActivityChart(props: AlertActivityChartProps) {
         </button>
         <button
           type="button"
+          aria-pressed={groupBy === 'ruleType'}
           onClick={() => setGroupBy('ruleType')}
           className={`px-2.5 py-1 rounded-md transition-colors ${
             groupBy === 'ruleType'

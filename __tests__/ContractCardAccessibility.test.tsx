@@ -3,6 +3,13 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import ContractCard from '../components/ContractCard'
 import { WatchedContract } from '@/types'
+import {
+  markAlertsRead,
+  getLastSeenAt,
+  getUnreadCount,
+  resetReadState,
+  READ_STATE_STORAGE_KEY,
+} from '@/lib/alertReadState'
 
 const mockContract: WatchedContract = {
   id: 'test-contract-1',
@@ -83,5 +90,47 @@ describe('ContractCard Accessibility in Selection Mode (Issue #217)', () => {
     const link = screen.getByRole('link')
     expect(link).toHaveAttribute('href', `/contracts/${mockContract.id}`)
     expect(container.querySelector('input[type="checkbox"]')).toBeNull()
+  })
+})
+
+describe('alertReadState module', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('stores a single last_seen_at per contract and network when marking alerts read', () => {
+    const before = Date.now()
+    markAlertsRead(mockContract.id, mockContract.network)
+
+    const stored = window.localStorage.getItem(READ_STATE_STORAGE_KEY)
+    expect(stored).not.toBeNull()
+
+    const parsed = JSON.parse(stored as string)
+    const entry = parsed[mockContract.id]?.[mockContract.network]
+    expect(typeof entry).toBe('number')
+    expect(entry).toBeGreaterThanOrEqual(before)
+
+    // No growing list of IDs is persisted
+    expect(Array.isArray(entry)).toBe(false)
+    expect(getLastSeenAt(mockContract.id, mockContract.network)).toBe(entry)
+  })
+
+  it('clears the unread count after marking alerts as read', () => {
+    const alertTimestamps = [Date.now() - 5000, Date.now() - 1000]
+    expect(getUnreadCount(mockContract.id, mockContract.network, alertTimestamps)).toBe(2)
+
+    markAlertsRead(mockContract.id, mockContract.network)
+
+    expect(getUnreadCount(mockContract.id, mockContract.network, alertTimestamps)).toBe(0)
+  })
+
+  it('removes the stored key on reset', () => {
+    markAlertsRead(mockContract.id, mockContract.network)
+    expect(window.localStorage.getItem(READ_STATE_STORAGE_KEY)).not.toBeNull()
+
+    resetReadState()
+
+    expect(window.localStorage.getItem(READ_STATE_STORAGE_KEY)).toBeNull()
+    expect(getLastSeenAt(mockContract.id, mockContract.network)).toBeNull()
   })
 })
