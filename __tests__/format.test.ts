@@ -4,7 +4,7 @@
 process.env.TZ = 'UTC'
 
 import { describe, expect, it, vi } from 'vitest'
-import { formatDate, formatDateTime, formatTime, formatRelativeTime, maskWebhookUrl } from '../lib/format'
+import { formatAmount, formatDate, formatDateTime, formatTime, formatRelativeTime, maskWebhookUrl } from '../lib/format'
 
 const TS = new Date('2026-05-29T15:04:00Z').getTime()
 
@@ -99,6 +99,22 @@ describe('maskWebhookUrl', () => {
     expect(maskWebhookUrl('not-a-url-secret-string')).toBe('not-a-ur…****')
   })
 })
+
+describe('formatAmount', () => {
+  it('groups thousands by default for display', () => {
+    expect(formatAmount(900719925.4740993)).toBe('900,719,925.4740993 XLM')
+  })
+
+  it('supports ungrouped machine output for CSV exports', () => {
+    expect(formatAmount(900719925.4740993, { grouping: false })).toBe('900719925.4740993 XLM')
+  })
+
+  it('handles bigint amounts with and without grouping', () => {
+    expect(formatAmount(9007199254740993n)).toBe('9,007,199,254,740,993 XLM')
+    expect(formatAmount(9007199254740993n, { grouping: false })).toBe('9007199254740993 XLM')
+  })
+})
+
 describe('formatRuleSummary thresholds', () => {
   it.each([
     [0.0000001, '> 0.0000001 XLM'],
@@ -107,5 +123,26 @@ describe('formatRuleSummary thresholds', () => {
   ])('formats %s without rounding', async (threshold_xlm, expected) => {
     const { formatRuleSummary } = await import('../lib/format')
     expect(formatRuleSummary({ type: 'LargeTransfer', threshold_xlm })).toBe(expected)
+  })
+
+  it('shows the asset label for XLM, asset codes, and contract addresses', async () => {
+    const { formatRuleSummary } = await import('../lib/format')
+    expect(
+      formatRuleSummary({ type: 'LargeTransfer', threshold_xlm: 10000 })
+    ).toBe('> 10,000 XLM')
+    expect(
+      formatRuleSummary({
+        type: 'LargeTransfer',
+        threshold_xlm: 10000,
+        asset: 'USDC',
+      })
+    ).toBe('> 10,000 USDC')
+    expect(
+      formatRuleSummary({
+        type: 'LargeTransfer',
+        threshold_xlm: 500,
+        asset: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4',
+      })
+    ).toBe('> 500 CAAA…BSC4')
   })
 })

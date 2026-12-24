@@ -4,6 +4,8 @@ import {
   syncDeleteContract,
   refreshContracts,
   getSyncStatuses,
+  getSyncQueue,
+  retryContractSync,
   onContractsChange,
 } from '../contractSync'
 import * as storage from '../storage'
@@ -51,6 +53,18 @@ describe('contractSync', () => {
     await syncSaveContract(c('a'), true)
     expect((fetch as any).mock.calls[0][1].method).toBe('POST')
     expect(getSyncStatuses().a.state).toBe('synced')
+  })
+
+  it('#372: requests persistent storage after the first contract is saved', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', '')
+    const persist = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('navigator', { storage: { persist } })
+    await syncSaveContract(c('a'), true)
+    expect(persist).toHaveBeenCalledTimes(1)
+
+    // Only requested once per session, not on every save.
+    await syncSaveContract(c('b'), true)
+    expect(persist).toHaveBeenCalledTimes(1)
   })
 
   it('records per-contract errors but keeps the local copy', async () => {
@@ -382,6 +396,47 @@ describe('contractSync', () => {
       expect(urls[2]).toContain('cursor=cur-2')
     })
 
+    it('#373: a never-synced local-only contract is enqueued as create, not update', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      // Save offline: the POST never reaches the server.
+      ;(fetch as any).mockRejectedValue(new Error('offline'))
+      await syncSaveContract(c('local'), true)
+
+      // Server never saw it, so it is absent from the list response.
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => [] })
+      const r = await refreshContracts()
+
+      expect(r.contracts.map((x) => x.id)).toContain('local')
+      expect(getSyncQueue().local?.op).toBe('create')
+
+      // A manual retry must POST (create), not PUT (update).
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+      await retryContractSync('local')
+      expect((fetch as any).mock.calls.at(-1)[1].method).toBe('POST')
+    })
+
+    it('#374: a contract confirmed synced before is removed locally once missing from the server', async () => {
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
+      ;(fetch as any).mockResolvedValue({
+        ok: true,
+        json: async () => [c('deleted-elsewhere')],
+      })
+      const first = await refreshContracts()
+      expect(first.contracts.map((x) => x.id)).toContain('deleted-elsewhere')
+      expect(getSyncStatuses()['deleted-elsewhere']?.state).toBe('synced')
+
+      // The server no longer has it on the next refresh.
+      ;(fetch as any).mockResolvedValue({ ok: true, json: async () => [] })
+      const second = await refreshContracts()
+
+      expect(second.contracts.map((x) => x.id)).not.toContain(
+        'deleted-elsewhere'
+      )
+      expect(second.removedRemotely?.map((x) => x.id)).toContain(
+        'deleted-elsewhere'
+      )
+    })
+
     it('refresh resumes from the saved cursor after an interrupted load', async () => {
       vi.stubEnv('NEXT_PUBLIC_API_URL', 'http://api')
       const page1 = { items: [c('p1')], next_cursor: 'cur-1' }
@@ -409,5 +464,25 @@ describe('contractSync', () => {
           .sort()
       ).toEqual(['p1', 'p2'])
     })
+  })
+
+  it('syncSaveContract catches DuplicateContractError and never throws', async () => {
+    vi.spyOn(storage, 'saveContract').mockImplementationOnce(() => {
+      throw new storage.DuplicateContractError(c('a').contract_id, 'testnet')
+    })
+    const result = await syncSaveContract(c('a'), true)
+    expect(result.ok).toBe(false)
+    expect(result.localSaved).toBe(false)
+    expect(result.error).toBeTruthy()
+  })
+
+  it('syncSaveContract catches MaxRulesPerContractError and never throws', async () => {
+    vi.spyOn(storage, 'saveContract').mockImplementationOnce(() => {
+      throw new storage.MaxRulesPerContractError(50)
+    })
+    const result = await syncSaveContract(c('a'), true)
+    expect(result.ok).toBe(false)
+    expect(result.localSaved).toBe(false)
+    expect(result.error).toBeTruthy()
   })
 })

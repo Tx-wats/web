@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
+import { broadcastWalletChange, subscribeWallet } from '@/lib/walletEvents'
 
 describe('WalletStatusBadge', () => {
   beforeEach(() => {
@@ -59,7 +60,7 @@ describe('WalletStatusBadge', () => {
   it('renders Unavailable when the extension is missing', async () => {
     render(<WalletStatusBadge />)
 
-    await waitFor(() => expect(screen.getByText('Unavailable')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Unavailable')).toBeInTheDocument()
   })
 
   it('does not update after unmount', async () => {
@@ -106,6 +107,45 @@ describe('WalletStatusBadge', () => {
 
       await waitFor(() => expect(screen.getByText('Custom network')).toBeInTheDocument())
       expect(screen.getByTitle('SANDBOX')).toBeInTheDocument()
+    })
+  })
+
+  describe('wallet event bus', () => {
+    it('delivers same-tab events once with the WalletChangeDetail shape', () => {
+      const listener = vi.fn()
+      const unsubscribe = subscribeWallet(listener)
+
+      broadcastWalletChange({
+        publicKey: 'GABC123',
+        network: 'TESTNET',
+        networkPassphrase: 'Test SDF Network ; September 2015',
+      })
+
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener).toHaveBeenCalledWith({
+        publicKey: 'GABC123',
+        network: 'TESTNET',
+        networkPassphrase: 'Test SDF Network ; September 2015',
+      })
+
+      unsubscribe()
+    })
+
+    it('delivers cross-tab events once with the WalletChangeDetail shape', () => {
+      const listener = vi.fn()
+      const unsubscribe = subscribeWallet(listener)
+
+      const detail = {
+        publicKey: 'GDEF456',
+        network: 'PUBLIC',
+        networkPassphrase: 'Public Global Stellar Network ; September 2015',
+      }
+      window.dispatchEvent(new CustomEvent('wallet:change', { detail }))
+
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener).toHaveBeenCalledWith(detail)
+
+      unsubscribe()
     })
   })
 })

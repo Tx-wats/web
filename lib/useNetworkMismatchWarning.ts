@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Network } from '@/types'
 import {
-  getWalletNetwork,
   networkMismatchWarning,
   readFreighterConnection,
 } from '@/lib/freighter'
@@ -26,12 +25,8 @@ export function useNetworkMismatchWarning(
     // null: extension not reachable. publicKey/network null: locked, not
     // approved, or network unreadable. Nothing to compare against in any case.
     const connection = await readFreighterConnection()
-    if (!connection.available || !connection.connected) {
-      // No extension or no connected wallet: nothing to compare against.
-      return null
-    }
-    const walletNetwork = await getWalletNetwork()
-    return networkMismatchWarning(walletNetwork, network)
+    if (!connection?.publicKey || !connection.network) return null
+    return networkMismatchWarning(connection.network, network)
   }, [network])
 
   const checkNetworkMismatch = useCallback(async () => {

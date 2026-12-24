@@ -411,6 +411,21 @@ The app stores a local cache of contracts, alert history, and preferences in **b
 - Clearing browser storage removes the local cache and preferences
 - Use export/import backups to move local alert history and settings between browsers
 
+### Eviction risk
+
+Browser `localStorage` is best-effort storage: the browser can clear it under
+disk pressure, and Safari in particular may evict script-writable storage
+(including `localStorage`) after about **7 days** of no user interaction with
+the site. TxWatch requests persistent storage via
+`navigator.storage.persist()` after the first contract is saved, which tells
+supporting browsers (Chrome, Firefox, Edge) not to evict the data without
+explicit user action — but persistence is not guaranteed, is not supported by
+all browsers (notably Safari), and does not eliminate the risk. Settings →
+**Local storage usage** shows whether persistence was granted.
+
+**Recommendation:** use the export/import backup described below regularly,
+especially on Safari or any browser where persistence was not granted.
+
 ### Backup and restore
 
 Settings → **Export contracts** / **Import contracts** can move your data between browsers. Both export and import let you choose what to include:
@@ -516,3 +531,13 @@ Apache License 2.0. See [LICENSE](./LICENSE) for the full text.
 ## Security
 
 Please report vulnerabilities using the private process in [SECURITY.md](./SECURITY.md).
+
+## Handsoff notes
+
+<!-- handsoff-issue-500 -->
+- #500: No real backend — entire app is localStorage-only
+<!-- handsoff-issue-336 -->
+- #336: `saveContract` Declares `const updated` Twice
+
+<!-- handsoff-issue-339 -->
+- #339: `app/contracts/ContractsClient.tsx` Fails to Parse at Line 191

@@ -1,4 +1,4 @@
-import { parseAlertRule } from '@/types'
+import { isValidAlertAsset, parseAlertRule } from '@/types'
 import { formatRuleSummary } from '@/lib/format'
 import { describeRule } from '@/lib/api'
 
@@ -31,6 +31,20 @@ describe('token-denominated LargeTransfer (#443)', () => {
       parseAlertRule({ type: 'LargeTransfer', threshold_xlm: 5, asset: '' })
     ).toBeNull()
     expect(
+      parseAlertRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 5,
+        asset: 'TOOLONGASSETCODE',
+      })
+    ).toBeNull()
+    expect(
+      parseAlertRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 5,
+        asset: 'BAD-ASSET!',
+      })
+    ).toBeNull()
+    expect(
       parseAlertRule({ type: 'LargeTransfer', threshold_xlm: 5, decimals: 40 })
     ).toBeNull()
   })
@@ -45,5 +59,16 @@ describe('token-denominated LargeTransfer (#443)', () => {
     expect(formatRuleSummary({ type: 'LargeTransfer', threshold_xlm: 1 })).toBe(
       '> 1 XLM'
     )
+  })
+  it('validates assets with isValidAlertAsset and rejects empty AdminFunctionCalled function_names', () => {
+    expect(isValidAlertAsset('USDC')).toBe(true)
+    expect(
+      isValidAlertAsset('CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM')
+    ).toBe(true)
+    expect(isValidAlertAsset('TOOLONGASSETCODE')).toBe(false)
+    expect(isValidAlertAsset('')).toBe(false)
+    expect(
+      parseAlertRule({ type: 'AdminFunctionCalled', function_names: [] })
+    ).toBeNull()
   })
 })
