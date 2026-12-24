@@ -10,6 +10,7 @@ import {
 import { truncateId } from '@/lib/stellar'
 import { formatDate, formatRelativeTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
+import { isValidTimestamp } from '@/lib/timestamp'
 import { getUnreadCount } from '@/lib/alertReadState'
 import type { SyncStatus } from '@/lib/contractSync'
 
@@ -53,6 +54,7 @@ export default function ContractCard({
   const totalRules = contract.rules.length
 
   const now = useNow(60_000)
+  const hasValidLastAlert = isValidTimestamp(lastAlertTime)
   const unreadCount = lastAlertTime
     ? getUnreadCount(contract.contract_id, contract.network, lastAlertTime)
     : 0
@@ -185,16 +187,20 @@ export default function ContractCard({
             </span>
           )}
         </span>
+        {hasValidLastAlert ? (
+          <span>
         {lastAlertTime ? (
           <span className={hasUnread ? 'text-indigo-300' : undefined}>
             Last alert{' '}
             <time
-              dateTime={new Date(lastAlertTime).toISOString()}
-              title={formatDate(lastAlertTime)}
+              dateTime={new Date(lastAlertTime as number).toISOString()}
+              title={formatDate(lastAlertTime as number)}
             >
-              {formatRelativeTime(lastAlertTime, now)}
+              {formatRelativeTime(lastAlertTime as number, now)}
             </time>
           </span>
+        ) : lastAlertTime ? (
+          <span>Last alert time unavailable</span>
         ) : (
           <span>No alerts yet</span>
         )}

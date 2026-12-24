@@ -28,6 +28,7 @@ interface Contract {
   client: string
   value: number
   status: string
+  network?: string
 }
 
 const makeContract = (id: number): Contract => ({
@@ -209,6 +210,18 @@ describe('ContractsPage', () => {
     })
   })
 
+  describe('unknown network handling', () => {
+    it('renders without throwing and informs the user when a contract has an unknown network', () => {
+      mockedStorage.getContracts.mockReturnValue([
+        { ...makeContract(1), network: 'testnet' },
+        { ...makeContract(2), network: 'mainnet' },
+      ])
+
+      expect(() => render(<ContractsPage />)).not.toThrow()
+
+      expect(screen.getByText('Contract 2')).toBeInTheDocument()
+      expect(screen.queryByText('Contract 1')).not.toBeInTheDocument()
+      expect(screen.getByText(/skipped/i)).toBeInTheDocument()
   describe('dashboard filter URL sync', () => {
     it('keeps the filter from the URL after the sync effect settles', async () => {
       mockSearchParams.set('filter', 'webhooks')

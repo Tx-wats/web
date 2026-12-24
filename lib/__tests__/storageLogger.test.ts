@@ -3,6 +3,7 @@ import {
   onStorageError,
   clearStorageErrorHandlers,
   getLastStorageError,
+  storageLogger,
   StorageErrorContext,
 } from '../storageLogger';
 
@@ -59,6 +60,61 @@ describe('safeParseStorage', () => {
     onStorageError(() => { throw new Error('handler crash'); });
     localStorage.setItem('bad3', 'bad');
     expect(() => safeParseStorage('bad3', null)).not.toThrow();
+  });
+});
+
+describe('storageLogger', () => {
+  it('exposes a warn method', () => {
+    expect(storageLogger).toBeDefined();
+    expect(typeof storageLogger.warn).toBe('function');
+  });
+
+  it('does not throw when warn is called', () => {
+    expect(() => storageLogger.warn('malformed entry skipped')).not.toThrow();
+  });
+});
+
+describe('onStorageError unsubscribe', () => {
+  it('returns a function that stops further notifications', () => {
+    const received: StorageErrorContext[] = [];
+    const unsubscribe = onStorageError(ctx => received.push(ctx));
+    expect(typeof unsubscribe).toBe('function');
+
+    localStorage.setItem('bad7', 'broken');
+    safeParseStorage('bad7', null);
+    expect(received).toHaveLength(1);
+
+    unsubscribe();
+
+    localStorage.setItem('bad8', 'also broken');
+    safeParseStorage('bad8', null);
+    expect(received).toHaveLength(1);
+  });
+
+  it('only removes the handler that unsubscribed', () => {
+    const first: StorageErrorContext[] = [];
+    const second: StorageErrorContext[] = [];
+    const unsubscribeFirst = onStorageError(ctx => first.push(ctx));
+    onStorageError(ctx => second.push(ctx));
+
+    unsubscribeFirst();
+
+    localStorage.setItem('bad9', 'broken');
+    safeParseStorage('bad9', null);
+
+    expect(first).toHaveLength(0);
+    expect(second).toHaveLength(1);
+  });
+
+  it('is safe to call more than once', () => {
+    const received: StorageErrorContext[] = [];
+    const unsubscribe = onStorageError(ctx => received.push(ctx));
+    unsubscribe();
+    expect(() => unsubscribe()).not.toThrow();
+
+    localStorage.setItem('bad10', 'broken');
+    safeParseStorage('bad10', null);
+    expect(received).toHaveLength(0);
   });
 });
 
