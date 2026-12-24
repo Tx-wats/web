@@ -22,6 +22,7 @@ import SortToggle from './SortToggle'
 import { useSortedLog } from '@/hooks/useSortedLog'
 import { useNow } from '@/hooks/useNow'
 import { RULE_META } from '@/lib/ruleMeta'
+import { replayAlert, type ReplayResult } from '@/lib/alertReplay'
 
 type DateRange = 'all' | '24h' | '7d' | '30d' | 'custom'
 
@@ -114,6 +115,11 @@ export default function WebhookLog({
     }
   )
   const [selectedAlert, setSelectedAlert] = useState<AlertPayload | null>(null)
+  const [replayState, setReplayState] = useState<
+    | { status: 'idle' }
+    | { status: 'sending' }
+    | { status: 'done'; result: ReplayResult }
+  >({ status: 'idle' })
   const [showTestDeliveries, setShowTestDeliveries] = useState<boolean>(
     () => searchParams?.get('test') === '1'
   )
@@ -148,6 +154,22 @@ export default function WebhookLog({
     const p = Number.parseInt(searchParams?.get('page') ?? '', 10)
     return Number.isFinite(p) && p >= 1 ? p - 1 : 0
   })
+
+  const openAlert = (alert: AlertPayload) => {
+    setReplayState({ status: 'idle' })
+    setSelectedAlert(alert)
+  }
+
+  const closeAlert = () => {
+    setSelectedAlert(null)
+    setReplayState({ status: 'idle' })
+  }
+
+  const handleReplay = async (alert: AlertPayload) => {
+    setReplayState({ status: 'sending' })
+    const result = await replayAlert(alert)
+    setReplayState({ status: 'done', result })
+  }
 
   // Debounce search input by 200ms
   useEffect(() => {
@@ -424,7 +446,7 @@ export default function WebhookLog({
                   key={`${alert.transaction_hash}-${pageStart + i}`}
                   alert={alert}
                   network={resolveNetwork(alert, network)}
-                  onClick={() => setSelectedAlert(alert)}
+                  onClick={() => openAlert(alert)}
                 />
               ))}
             </div>
@@ -456,7 +478,7 @@ export default function WebhookLog({
                 {pageAlerts.map((alert, i) => (
                   <tr
                     key={i}
-                    onClick={() => setSelectedAlert(alert)}
+                    onClick={() => openAlert(alert)}
                     className="hover:bg-zinc-800/30 transition-colors cursor-pointer"
                   >
                     <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">
@@ -507,7 +529,7 @@ export default function WebhookLog({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
-                          setSelectedAlert(alert)
+                          openAlert(alert)
                         }}
                         aria-label={`View alert for tx ${truncateId(alert.transaction_hash)}`}
                         className="rounded px-2.5 py-1 text-xs font-medium text-indigo-400 hover:text-indigo-300 hover:bg-zinc-800/60 transition-colors focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -569,7 +591,7 @@ export default function WebhookLog({
       {/* Alert Detail Drawer */}
       <Modal
         open={selectedAlert !== null}
-        onClose={() => setSelectedAlert(null)}
+        onClose={closeAlert}
         title="Alert Details"
       >
         {selectedAlert && (
@@ -587,7 +609,29 @@ export default function WebhookLog({
               >
                 Open in explorer
               </a>
+              <button
+                type="button"
+                onClick={() => handleReplay(selectedAlert)}
+                disabled={replayState.status === 'sending'}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {replayState.status === 'sending' ? 'Resending…' : 'Resend'}
+              </button>
             </div>
+            {replayState.status === 'done' && (
+              <p
+                role="status"
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  replayState.result.ok
+                    ? 'border-emerald-700/60 bg-emerald-500/10 text-emerald-300'
+                    : 'border-red-700/60 bg-red-500/10 text-red-300'
+                }`}
+              >
+                {replayState.result.ok
+                  ? `Replay delivered (${replayState.result.status}).`
+                  : `Replay failed: ${replayState.result.error}`}
+              </p>
+            )}
             <pre className="overflow-x-auto rounded-lg bg-zinc-900 border border-zinc-800 p-4 text-xs text-zinc-300">
               {JSON.stringify(selectedAlert, null, 2)}
             </pre>

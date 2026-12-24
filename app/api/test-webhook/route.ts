@@ -25,6 +25,11 @@ import { WEBHOOK_URL_MESSAGES, validateWebhookUrl } from '@/lib/stellar'
  * Headers and the alert payload together can exceed 4 KB.
  */
 const MAX_BODY_BYTES = 8192
+/**
+ * Signature computed in the browser over `body` (lib/webhookSignature):
+ * `t=<unix seconds>,v1=<hex HMAC-SHA256>`.
+ */
+const SIGNATURE_FORMAT = /^t=\d+,v1=[0-9a-f]{64}$/
 const RATE_LIMIT = 10
 const RATE_WINDOW_MS = 60_000
 /**
@@ -102,6 +107,13 @@ export async function POST(req: NextRequest) {
     return fail(400, 'Do not send the signing secret; send a signature')
   if (!url || typeof url !== 'string')
     return fail(400, 'A valid url is required')
+  // Replays (#616) send a real alert through the same path as test
+  // deliveries: same signing, formats, headers, timeout and rate limit.
+  const replay = data.replay === true
+  if (data.replay !== undefined && typeof data.replay !== 'boolean')
+    return fail(400, 'replay must be a boolean')
+  if (replay && (typeof data.alertId !== 'string' || !data.alertId))
+    return fail(400, 'A valid alertId is required for replays')
   // Default to the raw JSON payload; Slack and Discord bodies are checked
   // against the alert they summarise (#409).
   const format = data.format ?? 'json'
@@ -153,6 +165,21 @@ export async function POST(req: NextRequest) {
   ) {
     return fail(400, 'Invalid signature')
   }
+  if (
+    typeof body !== 'string' ||
+    !parseCanonicalTestPayload(body, format as WebhookFormat, data.payload)
+  ) {
+    // Distinguish a stale/future payload so the user can check their clock.
+    const stale =
+      typeof body === 'string' &&
+      parseCanonicalTestPayload(body, { now, maxSkewMs: Infinity })
+    if (stale) return fail(400, STALE_MESSAGE)
+    return fail(
+      400,
+      replay
+        ? 'body must be a canonical alert payload built by the dashboard'
+        : 'body must be a test payload built by the dashboard'
+    )
 
   // Enforce the same URL policy as the form (#620): no credentials in the
   // URL (Node would turn them into an Authorization header) and no plain
@@ -200,8 +227,9 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Only dashboard-built test payloads are forwarded (#261), byte for byte,
-  // with the browser's signature header passed through unchanged.
+  // Only dashboard-built payloads (test deliveries and replays) are forwarded
+  // (#261), byte for byte, with the browser's signature header passed through
+  // unchanged.
   const bodyString = body
   // Only allow-listed custom headers are forwarded (#408); the rest are dropped.
   const headers: Record<string, string> = {
@@ -209,6 +237,7 @@ export async function POST(req: NextRequest) {
     'Content-Type': 'application/json',
   }
   if (typeof signature === 'string') headers[SIGNATURE_HEADER] = signature
+  if (replay) headers['X-Alert-Replay'] = 'true'
 
   try {
     const remainingMs = Math.max(1, TIMEOUT_MS - (Date.now() - startTime))
@@ -229,6 +258,7 @@ export async function POST(req: NextRequest) {
       ok: res.status >= 200 && res.status < 300,
       durationMs,
       bodySnippet: res.bodySnippet,
+      ...(replay ? { replay: true } : {}),
       ...(location ? { location } : {}),
     })
   } catch (error) {
@@ -250,7 +280,13 @@ export async function POST(req: NextRequest) {
       durationMs,
     })
     return NextResponse.json(
-      { status: 502, ok: false, durationMs, error: message },
+      {
+        status: 502,
+        ok: false,
+        durationMs,
+        error: message,
+        ...(replay ? { replay: true } : {}),
+      },
       { status: 502 }
     )
   }
