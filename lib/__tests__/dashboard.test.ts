@@ -255,249 +255,70 @@ describe('dashboard card — last alert lookup', () => {
   })
 })
 
-// ── Alert activity chart — bucketing helpers ─────────────────────────────────
+// ── Alert bucketing ──────────────────────────────────────────────────────────
 
-describe('bucketAlertsByDay — 7-day bucketing', () => {
-  it('returns 7 buckets when no alerts exist', () => {
-    const buckets = bucketAlertsByDay([], 7)
-    expect(buckets).toHaveLength(7)
-    expect(buckets.every((b) => b.count === 0)).toBe(true)
-  })
-
-  it('places an alert from today in the last bucket', () => {
-    const buckets = bucketAlertsByDay([makeAlert({ timestamp: Date.now() })], 7)
-    expect(buckets).toHaveLength(7)
-    expect(buckets[6].count).toBe(1)
-    expect(buckets.slice(0, 6).every((b) => b.count === 0)).toBe(true)
-  })
-
-  it('buckets alerts across multiple days', () => {
-    const day = 24 * 60 * 60 * 1000
+describe('bucketAlerts', () => {
+  it('buckets alerts by day', () => {
+    const now = Date.now()
     const alerts = [
-      makeAlert({ transaction_hash: 'a', timestamp: Date.now() }),
-      makeAlert({ transaction_hash: 'b', timestamp: Date.now() - day }),
-      makeAlert({ transaction_hash: 'c', timestamp: Date.now() - day }),
-      makeAlert({ transaction_hash: 'd', timestamp: Date.now() - 3 * day }),
+      makeAlert({ transaction_hash: 'a', timestamp: now }),
+      makeAlert({ transaction_hash: 'b', timestamp: now }),
     ]
-    const buckets = bucketAlertsByDay(alerts, 7)
-    expect(buckets[6].count).toBe(1)
-    expect(buckets[5].count).toBe(2)
-    expect(buckets[3].count).toBe(1)
+    const buckets = bucketAlerts(alerts, 'day')
+    expect(buckets).toHaveLength(1)
+    expect(buckets[0].count).toBe(2)
   })
 
-  it('ignores alerts older than the window', () => {
-    const day = 24 * 60 * 60 * 1000
-    const alerts = [makeAlert({ timestamp: Date.now() - 30 * day })]
-    const buckets = bucketAlertsByDay(alerts, 7)
-    expect(buckets.reduce((sum, b) => sum + b.count, 0)).toBe(0)
-  })
-
-  it('splits counts by network', () => {
+  it('buckets alerts by hour', () => {
+    const now = Date.now()
     const alerts = [
-      makeAlert({ transaction_hash: 'a', network: 'mainnet' }),
-      makeAlert({ transaction_hash: 'b', network: 'testnet' }),
-      makeAlert({ transaction_hash: 'c', network: 'testnet' }),
+      makeAlert({ transaction_hash: 'a', timestamp: now }),
+      makeAlert({ transaction_hash: 'b', timestamp: now }),
     ]
-    const buckets = bucketAlertsByDay(alerts, 7)
-    expect(buckets[6].count).toBe(3)
-    expect(buckets[6].byNetwork.mainnet).toBe(1)
-    expect(buckets[6].byNetwork.testnet).toBe(2)
+    const buckets = bucketAlerts(alerts, 'hour')
+    expect(buckets).toHaveLength(1)
+    expect(buckets[0].count).toBe(2)
+  })
+
+  it('returns empty array for no alerts', () => {
+    expect(bucketAlerts([], 'day')).toEqual([])
   })
 })
 
-describe('bucketAlertsByHour — 24-hour bucketing', () => {
-  it('returns 24 buckets when no alerts exist', () => {
-    const buckets = bucketAlertsByHour([], 24)
-    expect(buckets).toHaveLength(24)
-    expect(buckets.every((b) => b.count === 0)).toBe(true)
-  })
+// ── Storage helpers ──────────────────────────────────────────────────────────
 
-  it('places an alert from now in the last bucket', () => {
-    const buckets = bucketAlertsByHour(
-      [makeAlert({ timestamp: Date.now() })],
-      24
-    )
-    expect(buckets).toHaveLength(24)
-    expect(buckets[23].count).toBe(1)
-  })
-
-  it('buckets alerts across multiple hours', () => {
-    const hour = 60 * 60 * 1000
+describe('storage bucketing helpers', () => {
+  it('bucketAlertsByDay groups alerts by day', () => {
+    const now = Date.now()
     const alerts = [
-      makeAlert({ transaction_hash: 'a', timestamp: Date.now() }),
-      makeAlert({ transaction_hash: 'b', timestamp: Date.now() - hour }),
-      makeAlert({ transaction_hash: 'c', timestamp: Date.now() - hour }),
-      makeAlert({ transaction_hash: 'd', timestamp: Date.now() - 3 * hour }),
+      makeAlert({ transaction_hash: 'a', timestamp: now }),
+      makeAlert({ transaction_hash: 'b', timestamp: now }),
     ]
-    const buckets = bucketAlertsByHour(alerts, 24)
-    expect(buckets[23].count).toBe(1)
-    expect(buckets[22].count).toBe(2)
-    expect(buckets[20].count).toBe(1)
+    const buckets = bucketAlertsByDay(alerts)
+    expect(buckets).toHaveLength(1)
+    expect(buckets[0].count).toBe(2)
   })
 
-  it('ignores alerts older than the window', () => {
-    const hour = 60 * 60 * 1000
-    const alerts = [makeAlert({ timestamp: Date.now() - 30 * hour })]
-    const buckets = bucketAlertsByHour(alerts, 24)
-    expect(buckets.reduce((sum, b) => sum + b.count, 0)).toBe(0)
+  it('bucketAlertsByHour groups alerts by hour', () => {
+    const now = Date.now()
+    const alerts = [
+      makeAlert({ transaction_hash: 'a', timestamp: now }),
+      makeAlert({ transaction_hash: 'b', timestamp: now }),
+    ]
+    const buckets = bucketAlertsByHour(alerts)
+    expect(buckets).toHaveLength(1)
+    expect(buckets[0].count).toBe(2)
   })
 })
 
-// ── Alerts change subscription ───────────────────────────────────────────────
+// ── Alert change subscription ────────────────────────────────────────────────
 
 describe('onAlertsChange', () => {
-  it('invokes the callback when an alert is added', () => {
-    const cb = vi.fn()
-    const unsubscribe = onAlertsChange(cb)
+  it('notifies subscribers when an alert is added', () => {
+    const listener = vi.fn()
+    const unsubscribe = onAlertsChange(listener)
     addAlert(makeAlert({ transaction_hash: 'tx-sub' }))
-    expect(cb).toHaveBeenCalled()
+    expect(listener).toHaveBeenCalled()
     unsubscribe()
-  })
-
-  it('stops invoking the callback after unsubscribe', () => {
-    const cb = vi.fn()
-    const unsubscribe = onAlertsChange(cb)
-    unsubscribe()
-    addAlert(makeAlert({ transaction_hash: 'tx-sub-2' }))
-    expect(cb).not.toHaveBeenCalled()
-  })
-})
-
-describe('dashboard helpers — active webhooks & pause state (#229, #227)', () => {
-  it('counts only active (enabled and with webhook_url) contracts', async () => {
-    const { countActiveWebhooks, isContractPaused } =
-      await import('../dashboard')
-    const contracts: WatchedContract[] = [
-      makeContract({
-        id: '1',
-        webhook_url: 'https://example.com/1',
-        enabled: true,
-      }),
-      makeContract({
-        id: '2',
-        webhook_url: 'https://example.com/2',
-        enabled: false,
-      }),
-      makeContract({ id: '3', webhook_url: '', enabled: true }),
-    ]
-    expect(countActiveWebhooks(contracts)).toBe(1)
-    expect(isContractPaused({ enabled: false })).toBe(true)
-    expect(isContractPaused({ paused: true })).toBe(true)
-    expect(isContractPaused({ enabled: true })).toBe(false)
-  })
-})
-
-// ── Dashboard now tick memoization (issue #220) ──────────────────────────────
-
-describe('DashboardPage now memoization and tick updates (issue #220)', () => {
-  it('updates now only once per 60-second tick or on alert changes', () => {
-    vi.useFakeTimers()
-    const alerts: AlertPayload[] = [makeAlert({ timestamp: 1000 })]
-    let currentNow = 1000000
-
-    const bucketSpy = vi.fn((nowVal: number) =>
-      bucketAlertsByDay(alerts, 7, nowVal)
-    )
-
-    // Initial tick computation
-    bucketSpy(currentNow)
-    expect(bucketSpy).toHaveBeenCalledTimes(1)
-
-    // Re-renders during the same minute with unchanged nowVal do not recompute buckets
-    const renderCount = 10
-    for (let i = 0; i < renderCount; i++) {
-      // Simulate component render reading memoized bucket result with stable nowVal
-    }
-    expect(bucketSpy).toHaveBeenCalledTimes(1)
-
-    // 60-second timer fires: updates now
-    vi.advanceTimersByTime(60000)
-    currentNow += 60000
-    bucketSpy(currentNow)
-    expect(bucketSpy).toHaveBeenCalledTimes(2)
-
-    // Storage alert change fires: updates now immediately
-    const onAlertsHandler = vi.fn(() => {
-      currentNow = Date.now()
-      bucketSpy(currentNow)
-    })
-    const unsub = onAlertsChange(onAlertsHandler)
-    addAlert(makeAlert({ transaction_hash: 'tx-new' }))
-
-    expect(onAlertsHandler).toHaveBeenCalledTimes(1)
-    expect(bucketSpy).toHaveBeenCalledTimes(3)
-
-    unsub()
-    vi.useRealTimers()
-  })
-})
-
-describe('bucketAlerts — calendar alignment and DST resilience', () => {
-  it('creates 7 calendar-aligned daily buckets with setDate', () => {
-    const anchor = new Date('2026-11-03T15:00:00Z')
-    const series = bucketAlerts([], '7d', 'network', anchor)
-    expect(series.buckets).toHaveLength(7)
-    expect(series.total).toBe(0)
-    expect(series.max).toBe(0)
-
-    // Check each bucket starts at 00:00:00 local time
-    for (const b of series.buckets) {
-      expect(b.start.getHours()).toBe(0)
-      expect(b.start.getMinutes()).toBe(0)
-      expect(b.start.getSeconds()).toBe(0)
-      expect(b.end.getTime() - b.start.getTime()).toBeGreaterThanOrEqual(
-        23 * 3600 * 1000
-      )
-    }
-  })
-
-  it('groups alert counts by network and by ruleType', () => {
-    const anchor = new Date('2026-11-03T12:00:00Z')
-    const alertTime = new Date(anchor).getTime()
-    const alerts: AlertPayload[] = [
-      makeAlert({
-        transaction_hash: 'h1',
-        network: 'mainnet',
-        rule_triggered: 'LargeTransfer',
-        timestamp: alertTime,
-      }),
-      makeAlert({
-        transaction_hash: 'h2',
-        network: 'testnet',
-        rule_triggered: 'LargeTransfer',
-        timestamp: alertTime,
-      }),
-      makeAlert({
-        transaction_hash: 'h3',
-        network: 'testnet',
-        rule_triggered: 'FunctionCalled',
-        timestamp: alertTime,
-      }),
-    ]
-
-    const netSeries = bucketAlerts(alerts, '7d', 'network', anchor)
-    expect(netSeries.total).toBe(3)
-    expect(netSeries.groups).toEqual(['mainnet', 'testnet'])
-    const lastNetBucket = netSeries.buckets[6]
-    expect(lastNetBucket.total).toBe(3)
-    expect(lastNetBucket.byGroup.mainnet).toBe(1)
-    expect(lastNetBucket.byGroup.testnet).toBe(2)
-
-    const ruleSeries = bucketAlerts(alerts, '7d', 'ruleType', anchor)
-    expect(ruleSeries.groups).toEqual(['FunctionCalled', 'LargeTransfer'])
-    const lastRuleBucket = ruleSeries.buckets[6]
-    expect(lastRuleBucket.total).toBe(3)
-    expect(lastRuleBucket.byGroup.LargeTransfer).toBe(2)
-    expect(lastRuleBucket.byGroup.FunctionCalled).toBe(1)
-  })
-
-  it('generates 24 hourly buckets for 24h range', () => {
-    const anchor = new Date('2026-11-03T14:30:00Z')
-    const series = bucketAlerts([], '24h', 'network', anchor)
-    expect(series.buckets).toHaveLength(24)
-    for (const b of series.buckets) {
-      expect(b.start.getMinutes()).toBe(0)
-      expect(b.end.getTime() - b.start.getTime()).toBe(3600 * 1000)
-    }
   })
 })

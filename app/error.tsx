@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { exportAllStorageData, clearTxWatchStorage } from '@/lib/storage';
+import { downloadTxWatchBackup, clearTxWatchStorage } from '@/lib/storage';
 import { getLastStorageError } from '@/lib/storageLogger';
 
 export default function Error({
@@ -16,26 +16,15 @@ export default function Error({
     console.error(error);
   }, [error]);
 
-  const isStorageError = error.message?.includes('storage') ||
-    error.message?.includes('JSON') ||
-    error.message?.includes('parse');
+  const lastStorageError = getLastStorageError();
+  const isStorageError = Boolean(lastStorageError);
+  const affectedKey = lastStorageError?.key;
 
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   const handleDownloadBackup = () => {
     try {
-      const data = exportAllStorageData();
-      const blob = new Blob([JSON.stringify(data, null, 2)], {
-        type: 'application/json',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `txwatch-backup-${new Date().toISOString()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadTxWatchBackup();
     } catch (e) {
       console.error('Failed to export storage data:', e);
     }
@@ -43,10 +32,9 @@ export default function Error({
 
   const handleConfirmReset = () => {
     try {
-      const lastError = getLastStorageError();
-      if (lastError?.key) {
+      if (affectedKey) {
         try {
-          localStorage.removeItem(lastError.key);
+          localStorage.removeItem(affectedKey);
         } catch (e) {
           console.error('Failed to remove corrupted key:', e);
           clearTxWatchStorage();
@@ -100,15 +88,18 @@ export default function Error({
           {isStorageError && confirmingReset && (
             <div className="space-y-3 rounded-lg border border-destructive/50 p-4">
               <p className="text-sm text-muted-foreground">
-                This will remove TxWatch data from this browser. Make sure you
-                have downloaded a backup first. This cannot be undone.
+                {affectedKey
+                  ? `This will remove the affected TxWatch data (${affectedKey}) from this browser. Make sure you have downloaded a backup first. This cannot be undone.`
+                  : 'This will remove TxWatch data from this browser. Make sure you have downloaded a backup first. This cannot be undone.'}
               </p>
               <div className="flex flex-col gap-3">
                 <button
                   onClick={handleConfirmReset}
                   className="px-4 py-2 bg-destructive text-destructive-foreground rounded-lg font-medium hover:bg-destructive/90 transition-colors"
                 >
-                  Yes, reset TxWatch data
+                  {affectedKey
+                    ? `Yes, remove ${affectedKey}`
+                    : 'Yes, reset TxWatch data'}
                 </button>
                 <button
                   onClick={() => setConfirmingReset(false)}

@@ -13,7 +13,7 @@ import {
 } from '@/lib/api'
 import { horizonUrl } from '@/lib/stellar'
 import { signWebhookPayload } from '@/lib/webhookSignature'
-import { fetchAlerts } from '@/lib/alerts/alertSource'
+import { fetchAlerts } from '@/lib/alertSource'
 import type { AlertRule } from '@/types'
 
 global.fetch = vi.fn()
@@ -21,6 +21,27 @@ global.fetch = vi.fn()
 describe('apiFetch', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('fails fast with a clear error when NEXT_PUBLIC_API_URL is not configured', async () => {
+    const original = process.env.NEXT_PUBLIC_API_URL
+    delete process.env.NEXT_PUBLIC_API_URL
+    vi.resetModules()
+    try {
+      const mod = await import('@/lib/api')
+      expect(mod.isApiConfigured()).toBe(false)
+      await expect(mod.apiFetch('/test')).rejects.toThrow(
+        /NEXT_PUBLIC_API_URL/
+      )
+      expect(global.fetch).not.toHaveBeenCalled()
+    } finally {
+      if (original === undefined) {
+        delete process.env.NEXT_PUBLIC_API_URL
+      } else {
+        process.env.NEXT_PUBLIC_API_URL = original
+      }
+      vi.resetModules()
+    }
   })
 
   it('fetches successfully and merges headers', async () => {
@@ -237,6 +258,7 @@ describe('buildTestWebhookPayload', () => {
     expect(payload.rule_triggered).toBe('AdminFunctionCalled')
     expect(payload.function_name).toBe('set_admin')
   })
+})
 
   it('carries the threshold as amount for LargeTransfer', () => {
     const payload = buildTestWebhookPayload({
@@ -259,6 +281,20 @@ describe('describeRule', () => {
     expect(describeRule({ type: 'LargeTransfer', threshold_xlm: 100 })).toBe(
       'LargeTransfer (over 100 XLM)'
     )
+    expect(
+      describeRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 10000,
+        asset: 'USDC',
+      })
+    ).toBe('LargeTransfer (over 10,000 USDC)')
+    expect(
+      describeRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 500,
+        asset: TEST_CONTRACT_ID,
+      })
+    ).toBe('LargeTransfer (over 500 CAAA…BSC4)')
     expect(
       describeRule({ type: 'FunctionCalled', function_name: ' mint ' })
     ).toBe('FunctionCalled (mint)')
@@ -319,7 +355,6 @@ describe('sendTestWebhook', () => {
   })
 
   it('sends a Slack body with its alert and only allow-listed headers via the proxy', async () => {
-  it('passes the redirect target reported by the proxy through', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     try {
       ;(global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -344,6 +379,17 @@ describe('sendTestWebhook', () => {
       })
       expect(Object.keys(JSON.parse(sent.body))).toEqual(['text'])
       expect(sent.headers).toEqual({ Authorization: 'Bearer test-token' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('passes the redirect target reported by the proxy through', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      ;(global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ok: true,
+        status: 200,
         json: async () => ({
           status: 301,
           ok: false,
@@ -469,6 +515,21 @@ describe('parseCanonicalTestPayload timestamp window (#401)', () => {
       })
     ).not.toBeNull()
   })
+
+  it.each([
+    ['just past the window', NOW - TEST_PAYLOAD_MAX_SKEW_MS - 1],
+    ['just ahead of the window', NOW + TEST_PAYLOAD_MAX_SKEW_MS + 1],
+    ['a year ahead', NOW + 365 * 24 * 3600 * 1000],
+    ['the epoch', 0],
+  ])('rejects a payload %s', (_label, timestamp) => {
+    expect(parseCanonicalTestPayload(body(timestamp), { now: NOW })).toBeNull()
+  })
+
+  it('honours a custom window', () => {
+    expect(
+      parseCanonicalTestPayload(body(NOW - 2000), { now: NOW, maxSkewMs: 1000 })
+    ).toBeNull()
+  })
 })
 
 describe('joinUrl', () => {
@@ -501,18 +562,5 @@ describe('removeContract', () => {
       .mock.calls[0]
     expect(url).toContain('/contracts/CBCDEF')
     expect((init as RequestInit).method).toBe('DELETE')
-  it.each([
-    ['just past the window', NOW - TEST_PAYLOAD_MAX_SKEW_MS - 1],
-    ['just ahead of the window', NOW + TEST_PAYLOAD_MAX_SKEW_MS + 1],
-    ['a year ahead', NOW + 365 * 24 * 3600 * 1000],
-    ['the epoch', 0],
-  ])('rejects a payload %s', (_label, timestamp) => {
-    expect(parseCanonicalTestPayload(body(timestamp), { now: NOW })).toBeNull()
-  })
-
-  it('honours a custom window', () => {
-    expect(
-      parseCanonicalTestPayload(body(NOW - 2000), { now: NOW, maxSkewMs: 1000 })
-    ).toBeNull()
   })
 })
