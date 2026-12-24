@@ -20,8 +20,18 @@ export function getLastStorageError(): StorageErrorContext | null {
   return lastStorageError
 }
 
-export function onStorageError(handler: StorageErrorHandler): void {
+export function onStorageError(handler: StorageErrorHandler): () => void {
   errorHandlers.push(handler)
+
+  let unsubscribed = false
+  return () => {
+    if (unsubscribed) return
+    unsubscribed = true
+    const index = errorHandlers.indexOf(handler)
+    if (index !== -1) {
+      errorHandlers.splice(index, 1)
+    }
+  }
 }
 
 export function clearStorageErrorHandlers(): void {
@@ -57,6 +67,35 @@ function emitStorageError(ctx: StorageErrorContext): void {
       // Never let a handler crash the app
     }
   }
+}
+
+/**
+ * Reports a storage error (e.g. a validation failure) through the same
+ * channel as parse errors so listeners and the error boundary can react.
+ */
+export function reportStorageError(
+  key: string,
+  rawValue: string | null,
+  error: unknown
+): void {
+  emitStorageError({
+    key,
+    rawValue,
+    error,
+    timestamp: new Date().toISOString(),
+  })
+}
+
+/**
+ * Minimal logger used by storage helpers. Safe to call in non-browser or
+ * test environments where `console` may be unavailable.
+ */
+export const storageLogger = {
+  warn(...args: unknown[]): void {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(...args)
+    }
+  },
 }
 
 export function safeParseStorage<T>(key: string, fallback: T): T {

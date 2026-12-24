@@ -15,6 +15,48 @@ import {
   type Alert,
   type AlertPage,
 } from "../lib/alertPolling";
+import { validateAlertPayload } from "../lib/alertSource";
+
+describe("validateAlertPayload", () => {
+  const valid = {
+    id: "a1",
+    contractId: "C1",
+    timestamp: Date.UTC(2024, 0, 1, 12, 0, 0),
+  };
+
+  it("accepts a well-formed alert payload", () => {
+    expect(validateAlertPayload(valid)).toEqual(valid);
+  });
+
+  it("rejects non-object payloads", () => {
+    expect(() => validateAlertPayload(null)).toThrow(/object/i);
+    expect(() => validateAlertPayload("nope")).toThrow(/object/i);
+  });
+
+  it("rejects a payload missing a string id", () => {
+    expect(() => validateAlertPayload({ ...valid, id: undefined })).toThrow(/id/i);
+    expect(() => validateAlertPayload({ ...valid, id: 42 })).toThrow(/id/i);
+  });
+
+  it("rejects a payload missing a string contractId", () => {
+    expect(() => validateAlertPayload({ ...valid, contractId: undefined })).toThrow(
+      /contractId/i,
+    );
+    expect(() => validateAlertPayload({ ...valid, contractId: 7 })).toThrow(
+      /contractId/i,
+    );
+  });
+
+  it("rejects a payload with a non-numeric timestamp", () => {
+    expect(() => validateAlertPayload({ ...valid, timestamp: "yesterday" })).toThrow(
+      /timestamp/i,
+    );
+    expect(() => validateAlertPayload({ ...valid, timestamp: NaN })).toThrow(
+      /timestamp/i,
+    );
+  });
+});
+} from "../lib/alerts/polling";
 
 describe("nextPollDelay jitter", () => {
   const base = POLL_INTERVAL_MS;
@@ -240,11 +282,10 @@ describe("paged alert loading", () => {
 
     const result = await fetchAlertPages(fetchPage, {
       limit: 100,
-      cursor: "c1",
+      lastKnownId: "a1",
     });
 
-    expect(fetchPage).toHaveBeenCalledTimes(1);
-    expect(fetchPage).toHaveBeenCalledWith("c1", ALERT_PAGE_LIMIT);
-    expect(result.alerts.map((a) => a.id)).toEqual(["a2", "a1"]);
+    expect(result.alerts.map((a) => a.id)).toEqual(["a4", "a3", "a2", "a1"]);
+    expect(result.complete).toBe(true);
   });
 });
