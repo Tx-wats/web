@@ -80,6 +80,9 @@ export default function ContractDetailPage({
   const [showEditRules, setShowEditRules] = useState(false)
   const [editedRules, setEditedRules] = useState<AlertRule[]>([])
   const [rulesError, setRulesError] = useState<string | null>(null)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   const [conflict, setConflict] = useState<{
     local: WatchedContract
@@ -210,6 +213,8 @@ export default function ContractDetailPage({
     }
   }, [contract])
 
+  const lastPersistError = useRef<string | undefined>(undefined)
+
   /**
    * Saves locally and syncs. Returns false when local storage failed or the
    * server reported a conflicting edit (409/412), in which case the caller
@@ -219,6 +224,7 @@ export default function ContractDetailPage({
     updated: WatchedContract,
     source: 'rules' | 'metadata' | 'toggle' = 'toggle'
   ): Promise<boolean> {
+    lastPersistError.current = undefined
     const run = syncSaveContract(updated, false)
     inFlightSaves.current.add(run)
     let result
@@ -227,7 +233,10 @@ export default function ContractDetailPage({
     } finally {
       inFlightSaves.current.delete(run)
     }
-    if (!result.localSaved) return false
+    if (!result.localSaved) {
+      lastPersistError.current = result.error
+      return false
+    }
     if (isConflictError(result)) {
       const server = (result as { server?: WatchedContract }).server
       if (server) {
@@ -285,9 +294,16 @@ export default function ContractDetailPage({
       if (inFlightSaves.current.size > 0) {
         await Promise.allSettled(Array.from(inFlightSaves.current))
       }
+      const result = await syncDeleteContract(params.id)
+      if (!result.ok) {
+        showToast('Could not delete contract on the server', 'error')
+        return
+      }
       trackEvent('contract_deleted', { contractId: params.id })
-      await syncDeleteContract(params.id)
       router.push('/contracts')
+      showToast('Contract deleted', 'success')
+    } catch {
+      showToast('Could not delete contract on the server', 'error')
     } finally {
       setDeleting(false)
     }
@@ -326,6 +342,15 @@ export default function ContractDetailPage({
   }
 
   async function saveRules() {
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setRulesError(
+        isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.'
+      )
+      setUnfinishedRuleConfirmed(true)
+      return
+    }
     if (editedRules.length === 0) {
       setRulesError('Add at least one rule')
       return
@@ -334,7 +359,8 @@ export default function ContractDetailPage({
     if (!(await persist(updated, 'rules'))) {
       if (!conflict) {
         setRulesError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
@@ -370,7 +396,10 @@ export default function ContractDetailPage({
   }
 
   function hasUnsavedRuleChanges(): boolean {
-    return JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    return (
+      hasUnfinishedRule ||
+      JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
+    )
   }
 
   function handleCancelEdit() {
@@ -483,7 +512,8 @@ export default function ContractDetailPage({
     if (!(await persist(updated, 'metadata'))) {
       if (!conflict) {
         setMetadataError(
-          'Could not save: browser storage is full or conflict occurred'
+          lastPersistError.current ||
+            'Could not save: browser storage is full or conflict occurred'
         )
       }
       return
@@ -926,7 +956,15 @@ export default function ContractDetailPage({
       {/* Edit Rules Modal */}
       <Modal open={showEditRules} onClose={handleCancelEdit} title="Edit Rules">
         <div className="space-y-4">
-          <RuleBuilder rules={editedRules} onChange={setEditedRules} />
+          <RuleBuilder
+            rules={editedRules}
+            onChange={setEditedRules}
+            onDraftStateChange={(unfinished, editing) => {
+              setHasUnfinishedRule(unfinished)
+              setIsEditingRule(editing)
+              if (!unfinished) setUnfinishedRuleConfirmed(false)
+            }}
+          />
           {rulesError && <p className="text-sm text-red-400">{rulesError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button

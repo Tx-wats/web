@@ -10,6 +10,7 @@ import { sanitizeAdminFunctionNames } from '@/lib/soroban'
 import { generateId } from '@/lib/id'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 import { validateAlertPayload } from '@/lib/alertSource'
+import { MAX_RULES_PER_CONTRACT } from '@/lib/storage'
 
 /** Export file format, aligned with WatchedContract (uses contract_id, not address). */
 export interface ContractsSnapshot {
@@ -74,6 +75,9 @@ export const MAX_LABEL_LENGTH = 100
 
 const NETWORKS: Network[] = ['mainnet', 'testnet', 'futurenet']
 
+/** Maximum number of function names allowed per AdminCall rule. */
+export const MAX_ADMIN_FUNCTION_NAMES = 20
+
 /**
  * Validates and de-duplicates a list of function names using the shared
  * Soroban symbol rules (32-char limit, valid symbol characters).
@@ -83,6 +87,9 @@ function normalizeFunctionNames(names: string[]): string[] | string {
   const { valid, invalid } = sanitizeAdminFunctionNames(names)
   if (invalid.length > 0) {
     return `invalid function name(s): ${invalid.map((n) => `"${n}"`).join(', ')}`
+  }
+  if (valid.length > MAX_ADMIN_FUNCTION_NAMES) {
+    return `too many function names: maximum is ${MAX_ADMIN_FUNCTION_NAMES} per admin rule (got ${valid.length})`
   }
   return valid
 }
@@ -268,6 +275,9 @@ export function validateContractEntry(
     return 'invalid webhook_headers: must be a map of up to 5 valid header names to values'
   }
   if (!Array.isArray(e.rules)) return 'rules must be an array'
+  if (e.rules.length > MAX_RULES_PER_CONTRACT) {
+    return `too many rules: maximum is ${MAX_RULES_PER_CONTRACT} per contract (got ${e.rules.length})`
+  }
   const rules: AlertRule[] = []
   for (const rule of e.rules) {
     const result = validateRule(rule)

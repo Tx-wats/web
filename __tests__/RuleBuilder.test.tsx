@@ -511,3 +511,118 @@ describe('RuleBuilder per-rule accessible names', () => {
     expect(screen.getByRole('switch', { name: 'Disable Large Transfer > 10,000 XLM' })).toBeInTheDocument()
   })
 })
+
+describe('RuleBuilder Enter key handling', () => {
+  it('adds a rule when pressing Enter in a rule field outside a form', () => {
+    const handleChange = vi.fn()
+    render(<RuleBuilder rules={[]} onChange={handleChange} />)
+
+    fireEvent.change(screen.getByLabelText(/rule type/i), {
+      target: { value: 'FunctionCalled' },
+    })
+    const input = screen.getByLabelText(/function name/i)
+    fireEvent.change(input, { target: { value: 'transfer' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(handleChange).toHaveBeenCalledWith([
+      { type: 'FunctionCalled', function_name: 'transfer' },
+    ])
+  })
+
+  it('adds a rule and prevents form submission when pressing Enter inside a form', () => {
+    const handleChange = vi.fn()
+    const handleSubmit = vi.fn((e: React.FormEvent) => e.preventDefault())
+    render(
+      <form onSubmit={handleSubmit}>
+        <RuleBuilder rules={[]} onChange={handleChange} />
+        <button type="submit">Save Contract</button>
+      </form>
+    )
+
+    fireEvent.change(screen.getByLabelText(/rule type/i), {
+      target: { value: 'FunctionCalled' },
+    })
+    const input = screen.getByLabelText(/function name/i)
+    fireEvent.change(input, { target: { value: 'mint' } })
+    const keyDownEvent = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(keyDownEvent)
+
+    expect(keyDownEvent.defaultPrevented).toBe(true)
+    expect(handleSubmit).not.toHaveBeenCalled()
+    expect(handleChange).toHaveBeenCalledWith([
+      { type: 'FunctionCalled', function_name: 'mint' },
+    ])
+  })
+
+  it('updates an existing rule and prevents form submission when pressing Enter while editing', () => {
+    const handleChange = vi.fn()
+    const handleSubmit = vi.fn((e: React.FormEvent) => e.preventDefault())
+    render(
+      <form onSubmit={handleSubmit}>
+        <RuleBuilder
+          rules={[{ type: 'FunctionCalled', function_name: 'mint' }]}
+          onChange={handleChange}
+        />
+      </form>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Function Called mint' }))
+    const input = screen.getByLabelText(/function name/i)
+    fireEvent.change(input, { target: { value: 'burn' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+    expect(handleSubmit).not.toHaveBeenCalled()
+    expect(handleChange).toHaveBeenCalledWith([
+      { type: 'FunctionCalled', function_name: 'burn' },
+    ])
+  })
+
+  it('reports unfinished input via onDraftStateChange in the add flow (#640)', () => {
+    const onDraftStateChange = vi.fn()
+    render(
+      <RuleBuilder
+        rules={[]}
+        onChange={vi.fn()}
+        onDraftStateChange={onDraftStateChange}
+      />
+    )
+
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(false, false)
+
+    fireEvent.change(screen.getByLabelText(/rule type/i), {
+      target: { value: 'FunctionCalled' },
+    })
+    fireEvent.change(screen.getByLabelText(/function name/i), {
+      target: { value: 'mint' },
+    })
+
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(true, false)
+
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(false, false)
+  })
+
+  it('reports editing state via onDraftStateChange in the edit flow (#640)', () => {
+    const onDraftStateChange = vi.fn()
+    render(
+      <RuleBuilder
+        rules={[{ type: 'FunctionCalled', function_name: 'mint' }]}
+        onChange={vi.fn()}
+        onDraftStateChange={onDraftStateChange}
+      />
+    )
+
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(false, false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Function Called mint' }))
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(true, true)
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    expect(onDraftStateChange).toHaveBeenLastCalledWith(false, false)
+  })
+})

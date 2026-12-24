@@ -102,6 +102,10 @@ export default function NewContractPage() {
 
   // Draft Restoration State
   const [draftExists, setDraftExists] = useState(false)
+  const [hasUnfinishedRule, setHasUnfinishedRule] = useState(false)
+  const [isEditingRule, setIsEditingRule] = useState(false)
+  const [unfinishedRuleConfirmed, setUnfinishedRuleConfirmed] = useState(false)
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const DRAFT_KEY = 'txwatch_new_contract_draft'
   const DRAFT_NETWORKS: string[] = ['mainnet', 'testnet', 'futurenet']
 
@@ -142,6 +146,8 @@ export default function NewContractPage() {
     webhookFormat !== 'json' ||
     Object.keys(webhookHeaders).length > 0 ||
     rules.length > 0
+    rules.length > 0 ||
+    hasUnfinishedRule
   )
 
   useEffect(() => {
@@ -154,6 +160,9 @@ export default function NewContractPage() {
     if (isDirty && !saving) {
       const timer = setTimeout(() => {
         const headerNames = Object.keys(webhookHeaders)
+    if (isDirty && !saving && !draftExists) {
+      draftTimerRef.current = setTimeout(() => {
+        draftTimerRef.current = null
         sessionStorage.setItem(
           DRAFT_KEY,
           JSON.stringify({
@@ -169,7 +178,12 @@ export default function NewContractPage() {
           })
         )
       }, 500)
-      return () => clearTimeout(timer)
+      return () => {
+        if (draftTimerRef.current) {
+          clearTimeout(draftTimerRef.current)
+          draftTimerRef.current = null
+        }
+      }
     }
   }, [
     label,
@@ -182,6 +196,7 @@ export default function NewContractPage() {
     isDirty,
     saving,
   ])
+  }, [label, contractId, network, webhookUrl, rules, isDirty, saving, draftExists])
 
   function restoreDraft() {
     try {
@@ -237,6 +252,10 @@ export default function NewContractPage() {
   }
 
   function discardDraft() {
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
     sessionStorage.removeItem(DRAFT_KEY)
     setDraftExists(false)
     setLabel('')
@@ -507,6 +526,18 @@ export default function NewContractPage() {
       return
     }
 
+    if (hasUnfinishedRule && !unfinishedRuleConfirmed) {
+      setErrors((prev) => ({
+        ...prev,
+        rules: isEditingRule
+          ? 'You have a rule being edited. Update or cancel it before saving, or click Save again to discard it.'
+          : 'You have an unfinished rule. Add or clear it before saving, or click Save again to discard it.',
+      }))
+      setUnfinishedRuleConfirmed(true)
+      rulesRef.current?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+
     setSaving(true)
     const contract: WatchedContract = {
       id: generateId(),
@@ -527,7 +558,8 @@ export default function NewContractPage() {
     if (!result.localSaved) {
       setSaving(false)
       showToast(
-        'Could not save contract: browser storage is full or conflict occurred.',
+        result.error ||
+          'Could not save contract: browser storage is full or conflict occurred.',
         'error'
       )
       return
@@ -580,6 +612,7 @@ export default function NewContractPage() {
                 type="button"
                 onClick={() => {
                   setShowDiscardModal(false)
+                  discardDraft()
                   navigateBack()
                 }}
                 className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
@@ -949,7 +982,15 @@ export default function NewContractPage() {
             >
               Alert Rules
             </span>
-            <RuleBuilder rules={rules} onChange={setRules} />
+            <RuleBuilder
+              rules={rules}
+              onChange={setRules}
+              onDraftStateChange={(unfinished, editing) => {
+                setHasUnfinishedRule(unfinished)
+                setIsEditingRule(editing)
+                if (!unfinished) setUnfinishedRuleConfirmed(false)
+              }}
+            />
             {errors.rules && (
               <FieldMessage kind="error" id={rulesErrorId} className="mt-1">
                 {errors.rules}
