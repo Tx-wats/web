@@ -11,6 +11,7 @@ import { truncateId } from '@/lib/stellar'
 import { formatDate, formatRelativeTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import { isValidTimestamp } from '@/lib/timestamp'
+import { getUnreadCount } from '@/lib/alertReadState'
 import type { SyncStatus } from '@/lib/contractSync'
 
 interface ContractCardProps {
@@ -54,6 +55,10 @@ export default function ContractCard({
 
   const now = useNow(60_000)
   const hasValidLastAlert = isValidTimestamp(lastAlertTime)
+  const unreadCount = lastAlertTime
+    ? getUnreadCount(contract.contract_id, contract.network, lastAlertTime)
+    : 0
+  const hasUnread = unreadCount > 0
 
   useEffect(() => {
     if (!isHighlighted) return
@@ -77,7 +82,9 @@ export default function ContractCard({
   const cardClassName = `block bg-zinc-900 border rounded-xl p-5 transition-all group ${
     selected
       ? 'border-indigo-500 ring-2 ring-indigo-500/40'
-      : 'border-zinc-800 hover:border-zinc-600 hover:bg-zinc-800/60'
+      : hasUnread
+        ? 'border-indigo-500/60 hover:border-indigo-400 hover:bg-zinc-800/60'
+        : 'border-zinc-800 hover:border-zinc-600 hover:bg-zinc-800/60'
   } ${isHighlighted ? 'ring-2 ring-indigo-500/40 motion-safe:animate-pulse' : ''}`
 
   const body = (
@@ -103,6 +110,14 @@ export default function ContractCard({
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {hasUnread && (
+            <span
+              className="text-xs px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30"
+              title={`${unreadCount} unread ${unreadCount === 1 ? 'alert' : 'alerts'}`}
+            >
+              {unreadCount} unread
+            </span>
+          )}
           {paused && (
             <span className="text-xs px-2 py-0.5 rounded-md bg-zinc-500/15 text-zinc-400 border border-zinc-500/20">
               Paused
@@ -174,6 +189,8 @@ export default function ContractCard({
         </span>
         {hasValidLastAlert ? (
           <span>
+        {lastAlertTime ? (
+          <span className={hasUnread ? 'text-indigo-300' : undefined}>
             Last alert{' '}
             <time
               dateTime={new Date(lastAlertTime as number).toISOString()}

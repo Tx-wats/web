@@ -54,6 +54,8 @@ function isValidAlert(value: unknown): value is AlertPayload {
     isRecord(value) &&
     typeof value.contract_id === 'string' &&
     isValidTimestamp(value.timestamp)
+    typeof value.timestamp === 'number' &&
+    (value.asset === undefined || typeof value.asset === 'string')
   )
 }
 
@@ -197,8 +199,13 @@ function computePruneResult(
       oldestPrunedTimestamp = alert.timestamp
     }
   }
+
+export function getMaxAlertsPerContract(): number {
+=======
   return { prunedCount, oldestPrunedTimestamp }
 }
+
+export function getMaxAlertsPerContract(): number {
 =======
 
 export function getMaxAlertsPerContract(): number {
@@ -208,7 +215,11 @@ export function getMaxAlertsPerContract(): number {
 export function setMaxAlertsPerContract(cap: number): void {
   const storage = getStorage()
   if (!storage || !Number.isFinite(cap) || cap < 1) return
-  storage.setItem(ALERT_CAP_KEY, String(Math.floor(cap)))
+  try {
+    setTrackedItem(storage, ALERT_CAP_KEY, String(Math.floor(cap)))
+  } catch {
+    // best effort
+  }
 }
 
 export function getRetentionDays(): number {
@@ -264,7 +275,6 @@ function getStorageSize(): number {
     if (!key) continue
     const value = storage.getItem(key)
     if (value !== null) {
-      size += (value.length + key.length) * 2
       size += entrySize(key, value)
     }
   }
@@ -273,7 +283,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): AlertPruneResult {
 // Like `storage.setItem` (it throws the same way) but keeps the size cache in
 // step with the write instead of forcing a full recount.
 function setTrackedItem(storage: Storage, key: string, value: string) {
@@ -286,7 +295,7 @@ function setTrackedItem(storage: Storage, key: string, value: string) {
   }
 }
 
-export function pruneOldAlerts() {
+export function pruneOldAlerts(): AlertPruneResult {
   const storage = getStorage()
   if (!storage) return NO_PRUNE
   const cutoff = Date.now() - getRetentionDays() * 24 * 60 * 60 * 1000
@@ -357,14 +366,14 @@ function writeItemWithPrune(
   value: string
 ): { ok: boolean; prune: AlertPruneResult } {
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune: NO_PRUNE }
   } catch (err) {
     if (!isQuotaError(err)) return { ok: false, prune: NO_PRUNE }
   }
   const prune = trimAlertsToRetention()
   try {
-    storage.setItem(key, value)
+    setTrackedItem(storage, key, value)
     return { ok: true, prune }
   } catch {
     return { ok: false, prune }
@@ -560,8 +569,7 @@ export function addContract(contract: WatchedContract) {
 export function replaceContracts(list: WatchedContract[]): boolean {
   const normalized = list.map((c) => ({ ...c, enabled: c.enabled ?? true }))
 
-  // Reject duplicates within the incoming list (e.g. import/restore with
-  // the same contract_id+network appearing more than once).
+  // Reject duplicates and rule-limit violations within the incoming list.
   const seen = new Set<string>()
   for (const c of normalized) {
     const key = `${c.contract_id}::${c.network}`
@@ -569,6 +577,9 @@ export function replaceContracts(list: WatchedContract[]): boolean {
       throw new DuplicateContractError(c.contract_id, c.network)
     }
     seen.add(key)
+    if (Array.isArray(c.rules) && c.rules.length > MAX_RULES_PER_CONTRACT) {
+      throw new MaxRulesPerContractError(c.id, c.rules.length, MAX_RULES_PER_CONTRACT)
+    }
   }
 
   return save(CONTRACTS_KEY, normalized)
@@ -646,17 +657,20 @@ export function replaceAlerts(alerts: AlertPayload[]): boolean {
   return save(ALERTS_KEY, valid)
 }
 
-// Rewrites `contract_id` on every alert matching `oldContractId` so alert history
-// survives when an imported contract is re-keyed under a new id.
+// Rewrites `contract_id` on every alert matching `oldContractId` (optionally
+// scoped to a network) so alert history survives when an imported contract is
+// re-keyed under a new on-chain contract id.
 export function rekeyAlerts(
   oldContractId: string,
-  newContractId: string
+  newContractId: string,
+  network?: string
 ): boolean {
   if (oldContractId === newContractId) return true
   const alerts = load<AlertPayload>(ALERTS_KEY)
   let changed = false
   const next = alerts.map((a) => {
     if (a.contract_id !== oldContractId) return a
+    if (network !== undefined && a.network !== network) return a
     changed = true
     return { ...a, contract_id: newContractId }
   })

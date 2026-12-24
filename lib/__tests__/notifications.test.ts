@@ -6,6 +6,7 @@ import {
   notifyNewAlerts,
   registerNotificationNavigation,
   resetNotificationThrottle,
+  summarizeAlert,
   NOTIFY_THROTTLE_MS,
 } from '@/lib/notifications'
 import NotificationToggle from '@/components/NotificationToggle'
@@ -251,5 +252,41 @@ describe('notifications', () => {
     )
     expect(checkbox).not.toBeDisabled()
     expect(checkbox).not.toBeChecked()
+  })
+})
+
+describe('summarizeAlert', () => {
+  const hostileLabel = '@everyone <!channel> <https://evil.example|click> & more'
+
+  it('escapes &, < and > for Slack', () => {
+    const slack = summarizeAlert(
+      { ...alert('a'), label: hostileLabel },
+      'slack'
+    )
+    expect(slack).not.toContain('<!channel>')
+    expect(slack).not.toContain('<https://evil.example|click>')
+    expect(slack).toContain('&amp;')
+    expect(slack).toContain('&lt;!channel&gt;')
+    expect(slack).toContain('&lt;https://evil.example|click&gt;')
+  })
+
+  it('suppresses mentions for Discord', () => {
+    const discord = summarizeAlert(
+      { ...alert('a'), label: hostileLabel },
+      'discord'
+    )
+    expect(discord.allowed_mentions).toEqual({ parse: [] })
+    expect(discord.content).toContain('@everyone')
+  })
+
+  it('truncates long messages to each platform limit', () => {
+    const longLabel = 'x'.repeat(5000)
+    const slack = summarizeAlert({ ...alert('a'), label: longLabel }, 'slack')
+    const discord = summarizeAlert(
+      { ...alert('a'), label: longLabel },
+      'discord'
+    )
+    expect(slack.length).toBeLessThanOrEqual(4000)
+    expect(discord.content.length).toBeLessThanOrEqual(2000)
   })
 })

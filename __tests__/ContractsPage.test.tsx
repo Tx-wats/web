@@ -8,6 +8,15 @@ jest.mock('../lib/storage', () => ({
   subscribeToStorageChanges: jest.fn(),
 }))
 
+const mockSearchParams = new URLSearchParams()
+const mockReplace = jest.fn()
+
+jest.mock('next/navigation', () => ({
+  useSearchParams: () => mockSearchParams,
+  useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
+  usePathname: () => '/contracts',
+}))
+
 import * as storage from '../lib/storage'
 import ContractsPage from '../app/contracts/page'
 
@@ -37,7 +46,12 @@ describe('ContractsPage', () => {
   beforeEach(() => {
     jest.useFakeTimers()
     jest.clearAllMocks()
+    mockSearchParams.delete('filter')
+    mockSearchParams.delete('search')
+    mockSearchParams.delete('status')
+    mockReplace.mockReset()
     mockedStorage.getContracts.mockReturnValue([])
+    mockedStorage.saveContracts.mockImplementation(() => {})
     mockedStorage.subscribeToStorageChanges.mockReturnValue(() => {})
   })
 
@@ -208,6 +222,169 @@ describe('ContractsPage', () => {
       expect(screen.getByText('Contract 2')).toBeInTheDocument()
       expect(screen.queryByText('Contract 1')).not.toBeInTheDocument()
       expect(screen.getByText(/skipped/i)).toBeInTheDocument()
+  describe('dashboard filter URL sync', () => {
+    it('keeps the filter from the URL after the sync effect settles', async () => {
+      mockSearchParams.set('filter', 'webhooks')
+      mockedStorage.getContracts.mockReturnValue([
+        { ...makeContract(1), name: 'Webhook Contract', status: 'active', tags: ['webhooks'] },
+        { ...makeContract(2), name: 'Other Contract', status: 'active', tags: [] },
+      ])
+
+      render(<ContractsPage />)
+
+      act(() => {
+        jest.advanceTimersByTime(500)
+      })
+
+      await waitFor(() => {
+        expect(screen.getByText('Webhook Contract')).toBeInTheDocument()
+        expect(screen.queryByText('Other Contract')).not.toBeInTheDocument()
+      })
+
+      const lastUrl = mockReplace.mock.calls[mockReplace.mock.calls.length - 1]?.[0]
+      if (typeof lastUrl === 'string') {
+        expect(lastUrl).toContain('filter=webhooks')
+      }
+    })
+  })
+
+  describe('bulk pause and resume', () => {
+    it('pauses all selected contracts when every save succeeds', async () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(3))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByLabelText(/select contract 1/i))
+      fireEvent.click(screen.getByLabelText(/select contract 2/i))
+      fireEvent.click(screen.getByRole('button', { name: /pause selected/i }))
+
+      await waitFor(() => {
+        expect(mockedStorage.saveContracts).toHaveBeenCalledTimes(2)
+      })
+
+      expect(screen.queryByText(/failed/i)).not.toBeInTheDocument()
+    })
+
+    it('reports failures and restores the real state when some saves fail', async () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(3))
+      let call = 0
+      mockedStorage.saveContracts.mockImplementation(() => {
+        call += 1
+        if (call === 2) {
+          throw new Error('save failed')
+        }
+      })
+
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByLabelText(/select contract 1/i))
+      fireEvent.click(screen.getByLabelText(/select contract 2/i))
+      fireEvent.click(screen.getByRole('button', { name: /pause selected/i }))
+
+      await waitFor(() => {
+        expect(screen.getByText(/1.*failed/i)).toBeInTheDocument()
+      })
+
+      expect(screen.getByText('Contract 2')).toBeInTheDocument()
+    })
+
+    it('resumes all selected contracts', async () => {
+      mockedStorage.getContracts.mockReturnValue(
+        makeContracts(2).map((c) => ({ ...c, status: 'paused' }))
+      )
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByLabelText(/select contract 1/i))
+      fireEvent.click(screen.getByLabelText(/select contract 2/i))
+      fireEvent.click(screen.getByRole('button', { name: /resume selected/i }))
+
+      await waitFor(() => {
+        expect(mockedStorage.saveContracts).toHaveBeenCalledTimes(2)
+      })
+    })
+  })
+
+  describe('hidden selections', () => {
+    it('lists affected contracts in the delete dialog and deletes them', async () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(3))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByLabelText(/select contract 1/i))
+      fireEvent.click(screen.getByLabelText(/select contract 2/i))
+
+      const searchInput = screen.getByPlaceholderText(/search/i)
+      fireEvent.change(searchInput, { target: { value: 'Contract 3' } })
+
+      act(() => {
+        jest.advanceTimersByTime(300)
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: /delete/i }))
+
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('Contract 1')
+      expect(dialog).toHaveTextContent('Contract 2')
+
+      const confirm = screen.getByRole('button', { name: /confirm/i })
+      fireEvent.click(confirm)
+
+      await waitFor(() => {
+        expect(mockedStorage.saveContracts).toHaveBeenCalled()
+      })
+  describe('filter and sort accessibility', () => {
+    it('sets aria-pressed on network and status filter buttons and labels the sort select', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(2))
+      render(<ContractsPage />)
+
+      const allNetworksBtn = screen.getByRole('button', { name: /^All$/i })
+      const testnetBtn = screen.getByRole('button', { name: /^Testnet$/i })
+      expect(allNetworksBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(testnetBtn).toHaveAttribute('aria-pressed', 'false')
+
+      const sortSelect = screen.getByRole('combobox', {
+        name: /sort contracts/i,
+      })
+      expect(sortSelect).toBeInTheDocument()
+  describe('selection in flat and grouped views', () => {
+    it('selects and deselects the current page in flat view', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(15))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: /^select$/i }))
+      const selectPageBtn = screen.getByRole('button', { name: /select page/i })
+      fireEvent.click(selectPageBtn)
+
+      expect(screen.getByText('12 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /deselect page/i })
+      ).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /deselect page/i }))
+      expect(screen.getByText('0 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /select page/i })
+      ).toBeInTheDocument()
+    })
+
+    it('selects and deselects all visible contracts in grouped view', () => {
+      mockedStorage.getContracts.mockReturnValue(makeContracts(15))
+      render(<ContractsPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: /grouped/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^select$/i }))
+
+      const selectAllBtn = screen.getByRole('button', { name: /select all/i })
+      fireEvent.click(selectAllBtn)
+
+      expect(screen.getByText('15 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /deselect all/i })
+      ).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /deselect all/i }))
+      expect(screen.getByText('0 selected')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /select all/i })
+      ).toBeInTheDocument()
     })
   })
 })

@@ -260,6 +260,20 @@ describe('describeRule', () => {
       'LargeTransfer (over 100 XLM)'
     )
     expect(
+      describeRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 10000,
+        asset: 'USDC',
+      })
+    ).toBe('LargeTransfer (over 10,000 USDC)')
+    expect(
+      describeRule({
+        type: 'LargeTransfer',
+        threshold_xlm: 500,
+        asset: TEST_CONTRACT_ID,
+      })
+    ).toBe('LargeTransfer (over 500 CAAA…BSC4)')
+    expect(
       describeRule({ type: 'FunctionCalled', function_name: ' mint ' })
     ).toBe('FunctionCalled (mint)')
     expect(

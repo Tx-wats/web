@@ -74,6 +74,11 @@ export function corruptKey(key: string, timestamp: number | string): string {
 export function isCorruptKey(key: string): boolean {
   return key.startsWith(CORRUPT_KEY_PREFIX)
 }
+ * Per-contract/network alert read state (last seen timestamp).
+ *
+ * Migrated from the legacy colon-prefixed key `txwatch:read_alerts`.
+ */
+export const READ_ALERTS_KEY = 'txwatch_read_alerts'
 
 /**
  * Previous webhook signing secret, kept during the rotation grace period so
@@ -106,6 +111,7 @@ export const TXWATCH_KEYS = Object.freeze([
   STORAGE_VERSION_KEY,
   LAST_CREATED_CONTRACT_KEY,
   DUPLICATE_CONTRACT_KEY,
+  READ_ALERTS_KEY,
   WEBHOOK_SECRET_PREVIOUS_KEY,
   WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY,
 ] as const)
@@ -151,6 +157,7 @@ export function listCorruptKeys(): string[] {
  */
 const LEGACY_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'txwatch:notifications-enabled': NOTIFICATIONS_KEY,
+  'txwatch:read_alerts': READ_ALERTS_KEY,
   freighter_public_key: FREIGHTER_PUBLIC_KEY,
 })
 
