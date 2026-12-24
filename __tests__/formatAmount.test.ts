@@ -107,6 +107,16 @@ describe('formatAmount', () => {
   it('accepts numeric input', () => {
     expect(formatAmount(2.5, 'XLM')).toBe('2.5000000 XLM');
   });
+
+  it('groups thousands by default for display', () => {
+    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900,719,925.4740993 XLM');
+  });
+
+  it('supports ungrouped machine output via grouping option', () => {
+    expect(formatAmount('9007199254740993', 'XLM', true, { grouping: false })).toBe(
+      '900719925.4740993 XLM',
+    );
+  });
 });
 
 describe('formatAmountValue', () => {
@@ -142,11 +152,13 @@ describe('formatAmountCompact', () => {
 
 describe('formatAmount i128 / BigInt-safe', () => {
   it('formats bigint stroops above MAX_SAFE_INTEGER exactly', () => {
-    expect(formatAmount(12345678901234567890123n, 'XLM', true)).toBe('1234567890123456.7890123 XLM');
+    expect(formatAmount(12345678901234567890123n, 'XLM', true)).toBe(
+      '1,234,567,890,123,456.7890123 XLM',
+    );
   });
 
   it('formats string stroops above MAX_SAFE_INTEGER exactly', () => {
-    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900719925.4740993 XLM');
+    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900,719,925.4740993 XLM');
   });
 
   it('supports arbitrary token decimals', () => {
