@@ -8,6 +8,16 @@ import { explorerContractUrl } from '@/lib/explorer'
 import Modal from '@/components/Modal'
 import { AlertPayload, Network } from '@/types'
 import { replayHistoricalAlert } from '@/lib/alertReplay'
+import { truncateId } from '@/lib/stellar'
+import { formatDateTime } from '@/lib/format'
+import { explorerContractUrl, explorerTxUrl } from '@/lib/explorer'
+import Modal from '@/components/Modal'
+import {
+  AlertPayload,
+  DeliveryStatus,
+  Network,
+  parseDeliveryStatus,
+} from '@/types'
 
 export interface WebhookEntry {
   id: string
@@ -15,6 +25,8 @@ export interface WebhookEntry {
   event: string
   contractAddress?: string
   status: 'success' | 'failed' | 'pending'
+  /** Delivery outcome. Absent when the source does not report one. */
+  status?: DeliveryStatus
   amount?: string
   asset?: string
   txHash?: string
@@ -30,6 +42,7 @@ export interface WebhookLogCardProps {
 }
 
 const STATUS_STYLES: Record<WebhookEntry['status'], string> = {
+const STATUS_STYLES: Record<DeliveryStatus, string> = {
   success:
     'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
   failed: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
@@ -48,7 +61,7 @@ function normalizeEntry(props: WebhookLogCardProps): WebhookEntry {
       contractAddress: a.contract_id,
       status: 'success',
       amount: a.amount !== undefined ? String(a.amount) : undefined,
-      asset: 'XLM',
+      asset: a.asset,
       txHash: a.transaction_hash,
       payload: a as unknown as Record<string, unknown>,
       isTest: a.is_test === true,
@@ -184,8 +197,6 @@ export function WebhookLogCard({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span aria-label="Time" title={formatDateTime(data.timestamp)}>
-            {formatDateTime(data.timestamp)}
           <span
             aria-label="Time"
             title={formatDateTime(new Date(data.timestamp).getTime())}
@@ -231,16 +242,6 @@ export function WebhookLogCard({
                 {truncateId(data.txHash)}
               </span>
             )}
-            <a
-              href={explorerTxUrl(network, data.txHash) ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="font-mono text-primary hover:underline break-all"
-              aria-label={`View transaction ${data.txHash} on Stellar Explorer`}
-            >
-              {truncateId(data.txHash)}
-            </a>
           </div>
         )}
       </article>

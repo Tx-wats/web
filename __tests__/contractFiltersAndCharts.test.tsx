@@ -172,4 +172,25 @@ describe('Chart Colours & Label Rendering (#226, #225)', () => {
     expect(screen.getByText('Alerts (last 7 days)')).toBeInTheDocument()
     expect(screen.getByText('Alerts (last 24 hours)')).toBeInTheDocument()
   })
+
+  it('sets aria-pressed on Group by buttons', () => {
+    const alert: AlertPayload = {
+      contract_id: 'CA1',
+      network: 'testnet',
+      rule_triggered: 'LargeTransfer',
+      timestamp: Date.now(),
+      transaction_hash: 'tx1',
+    }
+
+    render(<AlertActivityChart alerts={[alert]} />)
+
+    const networkBtn = screen.getByRole('button', { name: 'Network' })
+    const ruleTypeBtn = screen.getByRole('button', { name: 'Rule Type' })
+    expect(networkBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(ruleTypeBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(ruleTypeBtn)
+    expect(ruleTypeBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(networkBtn).toHaveAttribute('aria-pressed', 'false')
+  })
 })

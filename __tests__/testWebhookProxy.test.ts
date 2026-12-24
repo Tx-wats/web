@@ -413,3 +413,25 @@ describe('POST /api/test-webhook formats and headers (#408, #409)', () => {
     expect(headers['Content-Type']).toBe('application/json')
   })
 })
+
+describe('LargeTransfer test payloads (#608)', () => {
+  it.each([
+    ['the smallest allowed threshold', '1'],
+    ['the largest allowed threshold', '1000000000000000'],
+  ])('sends an amount strictly above %s and the proxy accepts it', async (_label, threshold) => {
+    const payload = buildTestWebhookPayload({
+      contractId: CID,
+      network: 'testnet',
+      rule: { type: 'LargeTransfer', threshold },
+    })
+    const body = JSON.stringify(payload)
+    const res = await POST(request({ url: valid.url, body }))
+    expect(res.status).toBe(200)
+    const [, sent] = vi.mocked(deliverWebhook).mock.calls.at(-1)!
+    expect(sent).toBe(body)
+    const amount = Number(
+      (JSON.parse(sent) as { amount?: string | number }).amount
+    )
+    expect(amount).toBeGreaterThan(Number(threshold))
+  })
+})

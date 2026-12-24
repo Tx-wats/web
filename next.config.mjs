@@ -13,8 +13,8 @@ const nextConfig = {
             },
           ]
         : []
-    // #118, #475: Build CSP with support for Freighter and configured API/RPC hosts
-    const cspAllowList = ["'self'", ...apiOrigin(), ...networkOrigins()]
+    // #118, #475, #621: Network origins are only trusted for data connections
+    const connectAllowList = ["'self'", ...apiOrigin(), ...networkOrigins()]
       .filter((d, i, a) => a.indexOf(d) === i) // deduplicate
       .join(' ')
 
@@ -26,10 +26,10 @@ const nextConfig = {
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           ...hstsHeaders,
-          // #118, #475: CSP allows self, API (if configured), Horizon, Soroban RPC, and Freighter
+          // #118, #475, #621: Scripts are limited to self and the nonce; API/Horizon/RPC hosts are connect-only
           {
             key: 'Content-Security-Policy',
-            value: `default-src ${cspAllowList}; script-src ${cspAllowList} 'nonce-REPLACE_WITH_NONCE'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ${cspAllowList} wss:; frame-src 'self' https://connect.freighter.app; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'`,
+            value: `default-src 'self'; script-src 'self' 'nonce-REPLACE_WITH_NONCE'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ${connectAllowList}; frame-src 'self' https://connect.freighter.app; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'`,
           },
           // #118: HSTS for production (add Preload with caution)
           {

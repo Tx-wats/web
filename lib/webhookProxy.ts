@@ -4,6 +4,7 @@ import https from 'node:https'
 import type { LookupFunction } from 'node:net'
 import { classifyHost, classifyIp, isIpLiteral } from '@/lib/ipRanges'
 import { MAX_BODY_SNIPPET_BYTES, sanitizeBodySnippet } from '@/lib/bodySnippet'
+import { LARGE_TRANSFER_THRESHOLD } from '@/lib/format'
 
 /**
  * Server-only helpers for the test-webhook proxy (#259, #261).
@@ -343,6 +344,26 @@ export function deliverWebhook(
     req.on('error', (err) => settle(() => reject(err)))
     req.end(body)
   })
+}
+
+/**
+ * Smallest amount that really triggers the LargeTransfer rule: the core fires
+ * only when the amount is strictly greater than the threshold, so the test
+ * payload must sit one precision step above it (#608).
+ */
+export const LARGE_TRANSFER_TEST_AMOUNT = LARGE_TRANSFER_THRESHOLD + 0.01
+
+/**
+ * Whether a test payload's `amount` would trigger the LargeTransfer rule.
+ * Accepts any finite number strictly greater than the threshold, so payloads
+ * just above it (respecting the rule's precision) pass the proxy check.
+ */
+export function isTriggeringLargeTransferAmount(amount: unknown): boolean {
+  return (
+    typeof amount === 'number' &&
+    Number.isFinite(amount) &&
+    amount > LARGE_TRANSFER_THRESHOLD
+  )
 }
 
 /** Generic message for a failure that is not one of the known codes. */
