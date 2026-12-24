@@ -663,16 +663,11 @@ export function deleteContract(id: string) {
     getContracts().filter((c) => c.id !== id)
   )
   if (contract) {
-    deleteAlerts(contract.contract_id)
+    // Scope the delete to this contract's network — `contract_id` (the
+    // on-chain address) can be watched on multiple networks, and a plain
+    // `deleteAlerts` wiped alert history for all of them (#363).
+    deleteAlertsByNetwork(contract.contract_id, contract.network)
   }
-}
-
-function deleteAlerts(contractId: string) {
-  const alerts = load<AlertPayload>(ALERTS_KEY)
-  save(
-    ALERTS_KEY,
-    alerts.filter((a) => a.contract_id !== contractId)
-  )
 }
 
 export function deleteAlertsByNetwork(contractId: string, network: string) {
@@ -861,31 +856,86 @@ export function addAlert(
   }
   const key = `${normalizedAlert.contract_id}::${normalizedAlert.network ?? ''}`
   const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
 
-  const existing = load<AlertPayload>(ALERTS_KEY)
-  const sameContract = existing.filter(
-    (a) => `${a.contract_id}::${a.network ?? ''}` === key
-  )
-
-  // Only trim the overflowing contract group instead of rebuilding counts
-  // over every alert on each call.
-  if (sameContract.length >= cap) {
-    const others = existing.filter(
-      (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+  // #366: this used to read `existing` once and write it back later, so a
+  // concurrent write from another tab landing in that window was silently
+  // overwritten. Re-check the raw value right before writing and retry with
+  // a fresh read if another tab changed it meanwhile.
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const sameContract = existing.filter(
+      (a) => `${a.contract_id}::${a.network ?? ''}` === key
     )
-    const newest = sameContract
-      .slice()
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, cap - 1)
-    save(ALERTS_KEY, [...others, ...newest, normalizedAlert])
-  } else {
-    save(ALERTS_KEY, [...existing, normalizedAlert])
+
+    // Only trim the overflowing contract group instead of rebuilding counts
+    // over every alert on each call.
+    let next: AlertPayload[]
+    if (sameContract.length >= cap) {
+      const others = existing.filter(
+        (a) => `${a.contract_id}::${a.network ?? ''}` !== key
+      )
+      const newest = sameContract
+        .slice()
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, cap - 1)
+      next = [...others, ...newest, normalizedAlert]
+    } else {
+      next = [...existing, normalizedAlert]
+    }
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      // Another tab wrote in between our read and our write — retry against
+      // the newer data instead of clobbering it.
+      continue
+    }
+    save(ALERTS_KEY, next)
+    return normalizedAlert
   }
   return normalizedAlert
 }
 
-function capAlertsPerContract(alerts: AlertPayload[]): AlertPayload[] {
-  const cap = getAlertCap()
+// Batched version of `addAlert` (#364): writes a whole page of new alerts in
+// a single read-modify-write instead of one localStorage round trip per
+// alert, which is what made syncing a page of N alerts cost N full writes.
+export function addAlerts(
+  alerts: (AlertPayload | (AlertPayload & { contractId?: string; id?: string }))[]
+): AlertPayload[] {
+  if (alerts.length === 0) return []
+  if (alerts.length === 1) return [addAlert(alerts[0])]
+
+  const normalized = alerts.map((alert) => ({
+    ...alert,
+    contract_id:
+      alert.contract_id ?? (alert as { contractId?: string }).contractId,
+  })) as AlertPayload[]
+  const cap = getMaxAlertsPerContract()
+  const storage = getStorage()
+
+  const MAX_ATTEMPTS = 5
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rawBefore = storage?.getItem(ALERTS_KEY) ?? null
+    const existing = load<AlertPayload>(ALERTS_KEY)
+    const merged = capAlertsPerContract([...existing, ...normalized], cap)
+
+    const rawAfter = storage?.getItem(ALERTS_KEY) ?? null
+    if (storage && rawAfter !== rawBefore && attempt < MAX_ATTEMPTS - 1) {
+      continue
+    }
+    save(ALERTS_KEY, merged)
+    return normalized
+  }
+  return normalized
+}
+
+function capAlertsPerContract(
+  alerts: AlertPayload[],
+  capOverride?: number
+): AlertPayload[] {
+  const cap = capOverride ?? getAlertCap()
   const groups = new Map<string, AlertPayload[]>()
   for (const alert of alerts) {
     const key = `${alert.contract_id}::${alert.network ?? ''}`

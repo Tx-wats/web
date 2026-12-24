@@ -1,5 +1,5 @@
 import { apiFetch, type ApiError } from '@/lib/api'
-import { addAlert, getAlerts, getAllAlerts } from '@/lib/storage'
+import { addAlert, addAlerts, getAlerts, getAllAlerts } from '@/lib/storage'
 import { isAlertRuleType, type AlertPayload, type Network } from '@/types'
 import type { AlertEnvelope } from '@/lib/api-types'
 
@@ -225,8 +225,10 @@ export async function syncAlerts(
         return true
       })
       .sort((a, b) => a.timestamp - b.timestamp)
-    // Persist each page immediately so progress survives a failure.
-    fresh.forEach((a) => addAlert(a))
+    // Persist each page in one batched write instead of one localStorage
+    // round trip per alert (#364), while still persisting page-by-page so
+    // progress survives a failure.
+    if (fresh.length > 0) addAlerts(fresh)
     added.push(...fresh)
 
     if (!page.nextCursor) break
