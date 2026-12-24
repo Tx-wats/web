@@ -50,9 +50,24 @@ chore: update deps
 
 ## Git hooks
 
-After dependencies are installed, Husky runs `lint-staged` before each commit. It applies ESLint fixes and Prettier to staged JavaScript/TypeScript files, and Prettier to staged JSON, Markdown, CSS/SCSS, and YAML files. Before each push, it runs `npm run typecheck`.
+After dependencies are installed, Husky runs `lint-staged` before each commit. It applies ESLint fixes and Prettier to staged JavaScript/TypeScript files, and Prettier to staged JSON, Markdown, CSS/SCSS, and YAML files. The pre-commit hook also runs the fast syntax and conflict-marker check described below. Before each push, it runs `npm run typecheck`.
 
 In an emergency, set `HUSKY=0` for the single Git command to bypass hooks, for example `HUSKY=0 git commit` or `HUSKY=0 git push`. Use this sparingly and run the skipped checks before opening or updating a pull request.
+
+## Syntax and conflict-marker check
+
+A dedicated fast check (`npm run check:syntax`) guards against files that do not parse and against leftover merge conflict markers. It:
+
+- Fails if any tracked source file contains a line starting with `<<<<<<<`, `=======`, or `>>>>>>>`.
+- Parses every `.ts` and `.tsx` file with esbuild and prints one line per failure.
+
+Run it locally at any time:
+
+```bash
+npm run check:syntax
+```
+
+The same script runs in the pre-commit hook and in a dedicated CI job, so a syntax error or conflict marker is reported immediately instead of surfacing later in lint or build output.
 
 ## TypeScript types
 
@@ -85,6 +100,7 @@ PRs with red or stale checks must not be merged — wait for CI to pass on the l
 ```bash
 npm run format      # Auto-format code
 npm run format:check # Verify formatting
+npm run check:syntax # Check syntax and conflict markers
 npm run typecheck   # Check TypeScript types
 npm run lint        # Run ESLint
 npm run build       # Verify the build

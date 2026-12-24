@@ -5,6 +5,9 @@ import {
   parseAlertRule,
   parseWebhookSecretPrevious,
   parseWebhookSecretPreviousExpiresAt,
+  isValidAlertAsset,
+  isWebhookFormat,
+  parseAlertRule,
 } from '@/types'
 import { parseWebhookHeaders } from '@/lib/webhookHeaders'
 import {
@@ -16,6 +19,8 @@ import { sanitizeAdminFunctionNames } from '@/lib/soroban'
 import { generateId } from '@/lib/id'
 import { validateThresholdNumber } from '@/lib/formatAmount'
 import { validateAlertPayload } from '@/lib/alertSource'
+import { isValidTimestamp } from '@/lib/timestamp'
+import { MAX_RULES_PER_CONTRACT } from '@/lib/storage'
 
 /** Export file format, aligned with WatchedContract (uses contract_id, not address). */
 export interface ContractsSnapshot {
@@ -80,6 +85,9 @@ export const MAX_LABEL_LENGTH = 100
 
 const NETWORKS: Network[] = ['mainnet', 'testnet', 'futurenet']
 
+/** Maximum number of function names allowed per AdminCall rule. */
+export const MAX_ADMIN_FUNCTION_NAMES = 20
+
 /**
  * Validates and de-duplicates a list of function names using the shared
  * Soroban symbol rules (32-char limit, valid symbol characters).
@@ -90,6 +98,9 @@ function normalizeFunctionNames(names: string[]): string[] | string {
   if (invalid.length > 0) {
     return `invalid function name(s): ${invalid.map((n) => `"${n}"`).join(', ')}`
   }
+  if (valid.length > MAX_ADMIN_FUNCTION_NAMES) {
+    return `too many function names: maximum is ${MAX_ADMIN_FUNCTION_NAMES} per admin rule (got ${valid.length})`
+  }
   return valid
 }
 
@@ -99,20 +110,82 @@ export interface BuildSnapshotOptions {
 }
 
 /**
- * Builds a contracts-only export snapshot. Webhook signing secrets are
- * stripped unless `includeSecrets` is explicitly enabled, matching the CSV
- * export behaviour of never leaking secrets by default.
+ * Single source of truth for credential-bearing contract fields. Any field
+ * listed here is removed (or, for header maps, value-stripped) from exports
+ * unless secrets are explicitly included. Shared by JSON and CSV exports.
+ */
+export const CREDENTIAL_FIELDS = [
+  'webhook_secret',
+  'webhook_secret_previous',
+  'webhook_headers',
+  'webhookSecret',
+  'webhookSecretPrevious',
+  'webhookHeaders',
+] as const
+
+export type CredentialField = (typeof CREDENTIAL_FIELDS)[number]
+
+const CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CREDENTIAL_FIELDS)
+
+/** Header names whose values are credentials and must be blanked. */
+const SENSITIVE_HEADER_NAMES: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'api-key',
+  'x-auth-token',
+  'x-access-token',
+])
+
+/**
+ * Removes credential values from a contract while keeping header names so the
+ * export shape stays stable. Used whenever secrets are excluded.
+ */
+export function stripContractCredentials<T extends object>(contract: T): T {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(contract)) {
+    if (!CREDENTIAL_FIELD_SET.has(key)) {
+      result[key] = value
+      continue
+    }
+    if (key === 'webhook_headers' || key === 'webhookHeaders') {
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        const stripped: Record<string, string> = {}
+        for (const [headerName, headerValue] of Object.entries(
+          value as Record<string, unknown>
+        )) {
+          stripped[headerName] = SENSITIVE_HEADER_NAMES.has(
+            headerName.toLowerCase()
+          )
+            ? ''
+            : typeof headerValue === 'string'
+              ? headerValue
+              : ''
+        }
+        result[key] = stripped
+      }
+      continue
+    }
+    // Scalar secrets (webhook_secret, webhook_secret_previous, ...) are dropped.
+  }
+  return result as T
+}
+
+/**
+ * Builds a contracts-only export snapshot. Credential fields are stripped
+ * unless `includeSecrets` is explicitly enabled, matching the CSV export
+ * behaviour of never leaking secrets by default.
  */
 export function buildSnapshot(
   contracts: WatchedContract[],
   options: BuildSnapshotOptions = {}
 ): ContractsSnapshot {
   const includeSecrets = options.includeSecrets === true
-  const serialized = contracts.map((contract) => {
-    if (includeSecrets) return contract
-    const { webhook_secret: _secret, ...rest } = contract
-    return rest
-  })
+  const serialized = contracts.map((contract) =>
+    includeSecrets ? contract : stripContractCredentials(contract)
+  )
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -158,15 +231,25 @@ export function normalizeSettings(input: unknown): BackupSettings {
   return { retentionDays, notificationPreference, viewPreferences }
 }
 
+export interface BuildBackupOptions {
+  /** When true, credential fields are included in the backup. */
+  includeSecrets?: boolean
+}
+
 export function buildBackup(
   contracts: WatchedContract[],
   alerts: AlertHistoryEntry[],
-  settings: BackupSettings
+  settings: BackupSettings,
+  options: BuildBackupOptions = {}
 ): BackupSnapshotV2 {
+  const includeSecrets = options.includeSecrets === true
+  const serialized = contracts.map((contract) =>
+    includeSecrets ? contract : stripContractCredentials(contract)
+  )
   return {
     version: 2,
     exportedAt: new Date().toISOString(),
-    contracts,
+    contracts: serialized,
     alerts,
     settings: normalizeSettings(settings),
   }
@@ -179,6 +262,7 @@ export function buildBackup(
 function validateAlertEntry(entry: unknown): AlertHistoryEntry | null {
   const payload = validateAlertPayload(entry)
   if (typeof payload === 'string') return null
+  if (!isValidTimestamp(payload.timestamp)) return null
   if (!NETWORKS.includes(payload.network as Network)) return null
   const id = (entry as { id?: unknown }).id
   const result: AlertHistoryEntry = {
@@ -208,10 +292,32 @@ function validateRule(rule: unknown): AlertRule | string {
     if (type === 'LargeTransfer') {
       const threshold = (rule as { threshold_xlm?: unknown }).threshold_xlm
       if (typeof threshold !== 'number') return 'threshold_xlm must be a number'
-      return `invalid threshold_xlm: ${validateThresholdNumber(threshold) ?? 'must be a valid number'}`
+      const thresholdErr = validateThresholdNumber(threshold)
+      if (thresholdErr !== null)
+        return `invalid threshold_xlm: ${thresholdErr}`
+      const asset = (rule as { asset?: unknown }).asset
+      if (
+        asset !== undefined &&
+        (typeof asset !== 'string' || !isValidAlertAsset(asset))
+      )
+        return 'asset must be a code (1-12 letters/digits) or a token contract ID'
+      return 'invalid LargeTransfer rule'
+      const asset =
+        typeof (rule as { asset?: unknown }).asset === 'string'
+          ? (rule as { asset?: string }).asset
+          : undefined
+      const decimals =
+        typeof (rule as { decimals?: unknown }).decimals === 'number'
+          ? (rule as { decimals?: number }).decimals
+          : undefined
+      return `invalid threshold_xlm: ${validateThresholdNumber(threshold, asset, decimals) ?? 'must be a valid number'}`
     }
-    if (type === 'AdminFunctionCalled')
+    if (type === 'AdminFunctionCalled') {
+      const names = (rule as { function_names?: unknown }).function_names
+      if (Array.isArray(names) && names.length === 0)
+        return 'function_names must not be empty'
       return 'function_names must be an array of strings'
+    }
     return 'function_name must be a non-empty string'
   }
   if (parsed.type === 'AdminFunctionCalled') {
@@ -266,6 +372,9 @@ export function validateContractEntry(
     return 'invalid webhook_headers: must be a map of up to 5 valid header names to values'
   }
   if (!Array.isArray(e.rules)) return 'rules must be an array'
+  if (e.rules.length > MAX_RULES_PER_CONTRACT) {
+    return `too many rules: maximum is ${MAX_RULES_PER_CONTRACT} per contract (got ${e.rules.length})`
+  }
   const rules: AlertRule[] = []
   for (const rule of e.rules) {
     const result = validateRule(rule)
@@ -276,6 +385,12 @@ export function validateContractEntry(
   if (trimmedLabel.length > MAX_LABEL_LENGTH)
     return `label must be ${MAX_LABEL_LENGTH} characters or less`
   const now = Date.now()
+  if (e.created_at !== undefined && !isValidTimestamp(e.created_at)) {
+    return 'invalid created_at: timestamp is out of range'
+  }
+  if (e.updated_at !== undefined && !isValidTimestamp(e.updated_at)) {
+    return 'invalid updated_at: timestamp is out of range'
+  }
   const contract: WatchedContract = {
     id: typeof e.id === 'string' && e.id ? e.id : generateId(),
     label: trimmedLabel || e.contract_id,
@@ -283,8 +398,14 @@ export function validateContractEntry(
     network: e.network as Network,
     rules,
     webhook_url: e.webhook_url,
-    created_at: typeof e.created_at === 'number' ? e.created_at : now,
-    updated_at: typeof e.updated_at === 'number' ? e.updated_at : now,
+    created_at:
+      typeof e.created_at === 'number' && isValidTimestamp(e.created_at)
+        ? e.created_at
+        : now,
+    updated_at:
+      typeof e.updated_at === 'number' && isValidTimestamp(e.updated_at)
+        ? e.updated_at
+        : now,
   }
   if (typeof e.enabled === 'boolean') contract.enabled = e.enabled
   if (typeof e.webhook_secret === 'string' && e.webhook_secret.trim()) {

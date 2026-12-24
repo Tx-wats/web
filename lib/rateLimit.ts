@@ -33,6 +33,55 @@ export interface RateLimitDecision {
   retryAfterMs: number
 }
 
+let warnedMissingClientIp = false
+
+/** Logs a single warning per process when no client address can be resolved. */
+export function warnMissingClientIpOnce(): void {
+  if (warnedMissingClientIp) return
+  warnedMissingClientIp = true
+  console.warn(
+    '[rate-limit] No client address available (req.ip is unset under next start). ' +
+      'Set TRUSTED_PROXY_HOPS and forward X-Forwarded-For, or all anonymous ' +
+      'visitors will share one rate-limit bucket. See docs/rate-limiting.md.'
+  )
+}
+
+/**
+ * Resolves the client address for a request. Next.js 14 does not populate
+ * `req.ip` for route handlers under `next start`, so when the request has no
+ * socket address and no trusted proxy hop is configured, this returns
+ * `undefined` and the caller must decide how to key the limiter.
+ *
+ * `warnOnce` is invoked at most once per process when no address is available,
+ * so self-hosted deployments are told to set TRUSTED_PROXY_HOPS or supply a
+ * client address header instead of silently sharing one bucket.
+ */
+export function resolveClientIp(
+  req: Request,
+  trustedProxyHops: number,
+  warnOnce: () => void = warnMissingClientIpOnce
+): string | undefined {
+  const forwarded = req.headers.get('x-forwarded-for')
+  if (trustedProxyHops > 0 && forwarded) {
+    const parts = forwarded
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
+    if (parts.length > 0) {
+      const idx = Math.max(0, parts.length - trustedProxyHops)
+      return parts[idx]
+    }
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim()
+  if (trustedProxyHops > 0 && realIp) return realIp
+
+  const socketIp = (req as Request & { ip?: string }).ip
+  if (socketIp) return socketIp
+
+  warnOnce()
+  return undefined
+}
+
 /** Upper bound on tracked keys before expired windows are swept. */
 const MAX_TRACKED_KEYS = 10_000
 
@@ -73,4 +122,16 @@ export function createRateLimiter(
       retryAfterMs: windowStart + windowMs - now,
     }
   }
+}
+
+/**
+ * Builds a limiter key from a resolved client address. When no address is
+ * available, falls back to a per-request random key so one anonymous visitor
+ * cannot exhaust the shared bucket for everyone else on self-hosted setups.
+ */
+export function clientRateLimitKey(
+  ip: string | undefined,
+  fallback: () => string = () => `anon:${Math.random().toString(36).slice(2)}`
+): string {
+  return ip ? `ip:${ip}` : fallback()
 }

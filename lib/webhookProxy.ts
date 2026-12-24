@@ -4,6 +4,7 @@ import https from 'node:https'
 import type { LookupFunction } from 'node:net'
 import { classifyHost, classifyIp, isIpLiteral } from '@/lib/ipRanges'
 import { MAX_BODY_SNIPPET_BYTES, sanitizeBodySnippet } from '@/lib/bodySnippet'
+import { LARGE_TRANSFER_THRESHOLD } from '@/lib/format'
 
 /**
  * Server-only helpers for the test-webhook proxy (#259, #261).
@@ -14,6 +15,72 @@ export class BlockedAddressError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'BlockedAddressError'
+  }
+}
+
+/** The target port is not on the allow-list (#619). */
+export class BlockedPortError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BlockedPortError'
+  }
+}
+
+/**
+ * Ports the proxy may connect to (#619). Anything else is refused before a
+ * socket is opened, so the endpoint cannot be used to probe services such as
+ * SMTP or Redis on public hosts.
+ */
+export const DEFAULT_ALLOWED_PORTS: readonly number[] = [80, 443, 8080, 8443]
+
+/**
+ * Parse the `WEBHOOK_PROXY_ALLOWED_PORTS` env var (comma-separated port
+ * numbers). Falls back to DEFAULT_ALLOWED_PORTS when unset or empty; invalid
+ * entries are ignored.
+ */
+export function parseAllowedPorts(raw: string | undefined): number[] {
+  if (!raw) return [...DEFAULT_ALLOWED_PORTS]
+  const ports = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => Number(p))
+    .filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535)
+  return ports.length ? Array.from(new Set(ports)) : [...DEFAULT_ALLOWED_PORTS]
+}
+
+/** The configured allow-list of ports the proxy may connect to. */
+export function getAllowedPorts(): readonly number[] {
+  return parseAllowedPorts(process.env.WEBHOOK_PROXY_ALLOWED_PORTS)
+}
+
+/**
+ * The port a URL targets, applying the scheme default when none is given.
+ * Returns null when the URL carries no usable port.
+ */
+export function effectivePort(url: URL): number | null {
+  if (url.port) {
+    const port = Number(url.port)
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null
+  }
+  if (url.protocol === 'http:') return 80
+  if (url.protocol === 'https:') return 443
+  return null
+}
+
+/**
+ * Throws BlockedPortError when `url` targets a port outside `allowed`.
+ * Shared by the delivery path and validateWebhookUrl so both agree.
+ */
+export function assertAllowedPort(
+  url: URL,
+  allowed: readonly number[] = getAllowedPorts()
+): void {
+  const port = effectivePort(url)
+  if (port === null || !allowed.includes(port)) {
+    throw new BlockedPortError(
+      `Port ${port ?? url.port} is not allowed; only ports ${allowed.join(', ')} may be used`
+    )
   }
 }
 
@@ -354,6 +421,26 @@ export function deliverWebhook(
     req.on('error', (err) => settle(() => reject(err)))
     req.end(body)
   })
+}
+
+/**
+ * Smallest amount that really triggers the LargeTransfer rule: the core fires
+ * only when the amount is strictly greater than the threshold, so the test
+ * payload must sit one precision step above it (#608).
+ */
+export const LARGE_TRANSFER_TEST_AMOUNT = LARGE_TRANSFER_THRESHOLD + 0.01
+
+/**
+ * Whether a test payload's `amount` would trigger the LargeTransfer rule.
+ * Accepts any finite number strictly greater than the threshold, so payloads
+ * just above it (respecting the rule's precision) pass the proxy check.
+ */
+export function isTriggeringLargeTransferAmount(amount: unknown): boolean {
+  return (
+    typeof amount === 'number' &&
+    Number.isFinite(amount) &&
+    amount > LARGE_TRANSFER_THRESHOLD
+  )
 }
 
 /** Generic message for a failure that is not one of the known codes. */

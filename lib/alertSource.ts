@@ -112,6 +112,8 @@ export function validateAlertPayload(entry: unknown): AlertPayload | string {
   }
   if (a.amount !== undefined && typeof a.amount !== 'number')
     return 'amount must be a number'
+  if (a.asset !== undefined && typeof a.asset !== 'string')
+    return 'asset must be a string'
   if (a.is_test !== undefined && typeof a.is_test !== 'boolean')
     return 'is_test must be a boolean'
   return entry as AlertPayload

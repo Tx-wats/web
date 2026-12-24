@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getContracts, exportAllStorageData, rekeyAlerts } from '@/lib/storage'
+import { getContracts, exportAllStorageData } from '@/lib/storage'
 import { syncSaveContract, syncDeleteContract } from '@/lib/sync'
 import {
   buildBackup,
@@ -45,7 +45,8 @@ export default function ContractImportExport() {
             contracts,
             gatherAlerts(),
             gatherSettings(),
-            exportAllStorageData()
+            exportAllStorageData(),
+            { includeSecrets }
           )
         : buildSnapshot(contracts, { includeSecrets })
     const json = JSON.stringify(payload, null, 2)
@@ -99,30 +100,21 @@ export default function ContractImportExport() {
     setFailures([])
     const errors: string[] = []
     try {
-      // Replace: re-key alerts for contracts matched by (contract_id, network)
-      // instead of letting deleteContract cascade-delete them.
+      // Replace: alerts are keyed by on-chain contract_id, so when an
+      // imported contract matches an existing (contract_id, network) we must
+      // not delete the old contract's alerts — the history is still valid.
       const existing = getContracts()
       const existingIds = new Set(existing.map((c) => c.id))
+      const importedKeys = new Set(plan.toSave.map(contractKey))
       const toDelete = plan.toDeleteIds.filter(
         (id) => !plan.toSave.some((c) => c.id === id)
       )
 
       for (const id of toDelete) {
         const old = existing.find((c) => c.id === id)
-        const replacement = old
-          ? plan.toSave.find((c) => contractKey(c) === contractKey(old))
-          : undefined
-        if (old && replacement) {
-          try {
-            rekeyAlerts(old.id, replacement.id)
-          } catch (err) {
-            errors.push(
-              `Alerts for ${old.contract_id}: ${err instanceof Error ? err.message : 're-key failed'}`
-            )
-          }
-        }
+        const preserved = old ? importedKeys.has(contractKey(old)) : false
         try {
-          await syncDeleteContract(id)
+          await syncDeleteContract(id, { preserveAlerts: preserved })
         } catch (err) {
           errors.push(
             `Delete ${old?.contract_id ?? id}: ${err instanceof Error ? err.message : 'sync failed'}`
@@ -220,10 +212,12 @@ export default function ContractImportExport() {
             {parsed.alerts !== undefined &&
               ` ${parsed.alerts.length} alert(s) to restore, ${parsed.skippedAlerts ?? 0} skipped.`}
           </p>
-          <p className="text-amber-400">
-            Imported contracts do not include webhook signing secrets. Re-enter
-            them for each contract after importing.
-          </p>
+          {parsed.contracts.some((c) => !c.webhook_secret) && (
+            <p className="text-amber-400">
+              Imported contracts do not include webhook signing secrets. Re-enter
+              them for each contract after importing.
+            </p>
+          )}
           {plan.toSave.length > 0 && (
             <div>
               <p className="text-zinc-400">To add / overwrite:</p>

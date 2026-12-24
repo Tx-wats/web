@@ -84,15 +84,21 @@ export async function signWebhookPayload(
 /**
  * Returns the previous secret to sign with, or null when no rotation is in
  * progress or its grace window has elapsed.
- * @param now Unix time in seconds; defaults to now.
+ *
+ * Both the expiry and the current time are Unix times in **milliseconds**,
+ * matching the value stored by `rotateWebhookSecret`.
+ *
+ * @param previousSecretExpiresAtMs Unix time in milliseconds at which the
+ *   previous secret stops being accepted.
+ * @param nowMs Current Unix time in milliseconds; defaults to now.
  */
 export function activePreviousSecret(
   previousSecret: string | null | undefined,
-  previousSecretExpiresAt: number | null | undefined,
-  now: number = Math.floor(Date.now() / 1000)
+  previousSecretExpiresAtMs: number | null | undefined,
+  nowMs: number = Date.now()
 ): string | null {
-  if (!previousSecret || previousSecretExpiresAt == null) return null
-  return now < previousSecretExpiresAt ? previousSecret : null
+  if (!previousSecret || previousSecretExpiresAtMs == null) return null
+  return nowMs < previousSecretExpiresAtMs ? previousSecret : null
 }
 
 /**
