@@ -90,9 +90,22 @@ This document maps key files and directories to their functional areas, helping 
 | `README.md`              | Project overview, setup, tech stack, integration guide                 |
 | `CONTRIBUTING.md`        | Contribution guidelines, branch naming, commit style, PR checklist    |
 
-## Alert Polling
+## Sync, Polling & Alerts
 
-Alert polling is driven by `lib/startAlertPolling.ts` (per-contract poll loops) and consumed by `hooks/useAlertSync.ts`.
+The live modules for contract sync, alert polling and alert state are:
+
+| File                      | Responsibility                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `lib/contractSync.ts`     | Contract synchronization — syncs the local contract registry with the backend                   |
+| `lib/alertSource.ts`      | Alert source utilities — alert classification and source resolution                             |
+| `lib/useAlerts.ts`        | React hook — alert state management (fetching, caching, marking alerts as read)                  |
+| `hooks/useAlertSync.ts`   | React hook — drives alert polling for watched contracts and feeds `lib/useAlerts.ts`             |
+
+> **Note:** The placeholder modules `lib/contracts/cache.ts`, `lib/contracts/sync.ts`, `lib/alerts/*`, `lib/api/alerts.ts`, `lib/poller.ts`, `lib/startAlertPolling.ts` and `lib/safeEndpoint.ts` have been removed. Do not re-create them; edit the live modules listed above instead.
+
+### Alert Polling
+
+Alert polling is driven by `hooks/useAlertSync.ts` (per-contract poll loops) and consumed by `lib/useAlerts.ts`.
 
 ### Jitter
 
@@ -109,6 +122,9 @@ GET /alerts?contracts=<id:net,…>&since=<cursor>
 > **Note:** This is an **assumed core route** — it is not yet guaranteed by stellar-txwatch-core. The client treats it as best-effort.
 
 If the batched route is unavailable (404/405) or fails, the client falls back to per-contract polling (`GET /alerts?contract=<id>&network=<net>&since=<cursor>`) so behavior degrades gracefully until the core route lands.
+
+## Adding a Feature
+
 1. Define types in `types/index.ts`
 2. Add logic to `lib/stellar.ts` or `lib/api.ts`
 3. Create/update components in `/components`

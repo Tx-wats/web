@@ -56,6 +56,7 @@ describe("validateAlertPayload", () => {
     );
   });
 });
+} from "../lib/alerts/polling";
 
 describe("nextPollDelay jitter", () => {
   const base = POLL_INTERVAL_MS;

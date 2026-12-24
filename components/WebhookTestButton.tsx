@@ -54,6 +54,12 @@ interface WebhookTestButtonProps {
   rule?: AlertRule
   /** Signing secret. Used in the browser only; never sent to the server. */
   secret?: string
+  /**
+   * Previous signing secret kept during rotation. When present, test
+   * deliveries are signed with both secrets so receivers still holding the
+   * old one can be verified (#612).
+   */
+  previousSecret?: string
   /** Custom headers of the contract; only allow-listed names are sent. */
   headers?: Record<string, string>
   /** Body shape the receiver expects. Absent = JSON. */
@@ -73,6 +79,7 @@ export default function WebhookTestButton({
   network,
   rule,
   secret,
+  previousSecret,
   headers,
   format,
   disabled = false,
@@ -110,6 +117,7 @@ export default function WebhookTestButton({
         network,
         rule,
         secret: secret?.trim() || undefined,
+        previousSecret: previousSecret?.trim() || undefined,
         headers,
         format,
         signalOrTimeoutMs: controller.signal,
@@ -117,10 +125,15 @@ export default function WebhookTestButton({
       if (controller.signal.aborted) return
       if (res.ok) {
         setStatus('ok')
-        setMessage(`Test webhook delivered (HTTP ${res.status}).`)
+        const signatureNote =
+          res.signatureCount === 2
+            ? ' Signed with 2 signatures (current and previous secret).'
+            : res.signatureCount === 1
+              ? ' Signed with 1 signature.'
+              : ''
+        setMessage(`Test webhook delivered (HTTP ${res.status}).${signatureNote}`)
       } else {
         setStatus('error')
-        setMessage(buildFailureMessage(res))
         setMessage(failureMessage(res))
       }
     } catch (err) {

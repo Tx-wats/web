@@ -255,7 +255,30 @@ func webhookHandler(secret []byte) http.HandlerFunc {
 }
 ```
 
+## Alert replays
+
+TxWatch can resend a previously recorded alert to your webhook endpoint. Replays are sent **through the TxWatch proxy** (not directly from the browser), so your receiver does not need to send CORS headers.
+
+Replays reuse the same delivery pipeline as test deliveries:
+
+- **Signing** — every replay carries the same `X-TxWatch-Signature` header described above, computed over the timestamp and the exact raw body that is sent. The same tolerance window (`DEFAULT_SIGNATURE_TOLERANCE_SECONDS`, 300 seconds) applies, so a replay is verified exactly like a normal delivery.
+- **Format** — the payload is rendered in the format configured for the webhook (e.g. JSON or the contract's other supported formats).
+- **Custom headers** — any custom headers configured on the webhook are included on the replay request.
+- **Rate limits** — replays are subject to the same rate limits as test deliveries; requests over the limit are rejected by the proxy.
+
+### Replay request headers
+
+Requests sent to your endpoint for a replay include two additional headers alongside `X-TxWatch-Signature`:
+
+| Header               | Value                                                        |
+| -------------------- | ------------------------------------------------------------ |
+| `X-TxWatch-Replay`   | `true` — marks the delivery as a replay of a recorded alert. |
+| `X-TxWatch-Alert-ID` | The identifier of the alert being replayed.                  |
+
+Receivers can use `X-TxWatch-Replay` to distinguish replays from live deliveries (for example, to avoid duplicate side effects) and `X-TxWatch-Alert-ID` to correlate the replay with the original alert. Both headers are informational; signature verification is unchanged and should still be performed on every request.
+
 ## Test vector
+=======
 
 You can use this vector to validate your implementation against `signWebhookPayload`:
 

@@ -27,11 +27,11 @@ import { buildTestWebhookPayload } from '@/lib/api'
 const CID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4'
 let ip = 0
 
-const request = (url: string) => {
+const request = (url: string, network: 'testnet' | 'mainnet' = 'testnet') => {
   const text = JSON.stringify({
     url,
     body: JSON.stringify(
-      buildTestWebhookPayload({ contractId: CID, network: 'testnet' })
+      buildTestWebhookPayload({ contractId: CID, network })
     ),
   })
   return {
@@ -158,4 +158,75 @@ describe('POST /api/test-webhook delivery errors (#402)', () => {
     expect(res.status).toBe(504)
     expect((await res.json()).error).toBe('Webhook request timed out')
   })
+})
+
+describe('POST /api/test-webhook URL policy (#620)', () => {
+  it('rejects a URL with a username and password', async () => {
+    const res = await POST(request('https://user:pw@hooks.example.com/x'))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(
+      'Remove the username and password from the URL.'
+    )
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('rejects plain http:// on mainnet', async () => {
+    const res = await POST(
+      request('http://hooks.example.com/x', 'mainnet')
+    )
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(
+      'Plain http:// webhooks are not allowed on mainnet. Use https://.'
+    )
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('still delivers plain http:// on testnet', async () => {
+    redirect(200, null)
+    const res = await POST(request('http://hooks.example.com/x', 'testnet'))
+    expect(res.status).toBe(200)
+    expect(deliver).toHaveBeenCalledTimes(1)
+  })
+describe('POST /api/test-webhook LargeTransfer payload (#608)', () => {
+  const post = async (threshold: number) => {
+    const text = JSON.stringify({
+      url: 'https://hooks.example.com/x',
+      body: JSON.stringify(
+        buildTestWebhookPayload({
+          contractId: CID,
+          network: 'testnet',
+          threshold,
+        })
+      ),
+    })
+    const req = {
+      headers: new Headers({
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-for': `192.0.2.${++ip}`,
+      }),
+      text: async () => text,
+    } as unknown as NextRequest
+    deliver.mockResolvedValueOnce({ status: 200, location: null, bodySnippet: null })
+    const res = await POST(req)
+    return { res, body: await res.json() }
+  }
+
+  it.each([
+    ['smallest', 1],
+    ['largest', 1_000_000_000],
+  ])(
+    'sends an amount strictly above the %s allowed threshold',
+    async (_label, threshold) => {
+      const { res, body } = await post(threshold)
+      expect(res.status).toBe(200)
+      expect(body.ok).toBe(true)
+      expect(deliver).toHaveBeenCalledTimes(1)
+      const sent = JSON.parse(String(deliver.mock.calls[0][1]))
+      const amount = Number(sent.amount)
+      expect(Number.isFinite(amount)).toBe(true)
+      expect(amount).toBeGreaterThan(threshold)
+      // Respects the rule's precision: at most 7 decimal places.
+      expect(String(sent.amount)).toMatch(/^\d+(\.\d{1,7})?$/)
+    }
+  )
 })
