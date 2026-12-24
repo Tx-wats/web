@@ -144,39 +144,49 @@ export type ThresholdValidation =
 const PLAIN_DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/
 
 /**
- * Validates an XLM threshold as the user typed it. Works on the raw string:
+ * Validates a threshold as the user typed it. Works on the raw string:
  * `String(0.00000001)` is "1e-8", so counting decimals on a parsed number
  * misses precision errors, and 50000000000.0000001 rounds to exactly the
- * maximum as a float. The bound is therefore checked in integer stroops.
+ * maximum as a float. The bound is therefore checked in integer base units.
  */
-export function validateThreshold(raw: string): ThresholdValidation {
+export function validateThreshold(
+  raw: string,
+  asset?: string,
+  decimals?: number
+): ThresholdValidation {
+  const isXlm = !asset || asset.trim().toUpperCase() === 'XLM'
+  const maxDecimals = isXlm ? MAX_XLM_DECIMALS : (decimals ?? MAX_XLM_DECIMALS)
+  const invalidMsg = isXlm
+    ? 'Enter a valid XLM threshold'
+    : 'Enter a valid token threshold'
+
   const text = raw.trim()
-  if (!text) return { ok: false, error: 'Enter a valid XLM threshold' }
+  if (!text) return { ok: false, error: invalidMsg }
   if (!PLAIN_DECIMAL.test(text)) {
     return {
       ok: false,
       error: /e/i.test(text)
         ? 'Enter the threshold as a plain decimal number (e.g. 0.0000001)'
-        : 'Enter a valid XLM threshold',
+        : invalidMsg,
     }
   }
 
   const [intPart, fracPart = ''] = text.split('.')
-  if (fracPart.length > MAX_XLM_DECIMALS) {
+  if (fracPart.length > maxDecimals) {
     return {
       ok: false,
-      error: `Threshold supports at most ${MAX_XLM_DECIMALS} decimal places`,
+      error: `Threshold supports at most ${maxDecimals} decimal places`,
     }
   }
 
-  const scale = 10n ** BigInt(MAX_XLM_DECIMALS)
-  const stroops =
+  const scale = 10n ** BigInt(maxDecimals)
+  const baseUnits =
     BigInt(intPart || '0') * scale +
-    BigInt(fracPart.padEnd(MAX_XLM_DECIMALS, '0') || '0')
-  if (stroops <= 0n) {
+    BigInt(fracPart.padEnd(maxDecimals, '0') || '0')
+  if (baseUnits <= 0n) {
     return { ok: false, error: 'Threshold must be greater than 0' }
   }
-  if (stroops > BigInt(MAX_XLM_THRESHOLD) * scale) {
+  if (isXlm && baseUnits > BigInt(MAX_XLM_THRESHOLD) * scale) {
     return {
       ok: false,
       error: `Threshold cannot exceed ${MAX_XLM_THRESHOLD.toLocaleString('en-US')} XLM`,
@@ -186,18 +196,27 @@ export function validateThreshold(raw: string): ThresholdValidation {
 }
 
 /**
- * Validates an already-parsed numeric XLM threshold (e.g. from an import file,
+ * Validates an already-parsed numeric threshold (e.g. from an import file,
  * storage or the API) against the same bounds as `validateThreshold`.
  * Returns an error message, or null when the value is acceptable.
  */
-export function validateThresholdNumber(value: number): string | null {
-  if (!Number.isFinite(value)) return 'Enter a valid XLM threshold'
+export function validateThresholdNumber(
+  value: number,
+  asset?: string,
+  decimals?: number
+): string | null {
+  const isXlm = !asset || asset.trim().toUpperCase() === 'XLM'
+  const maxDecimals = isXlm ? MAX_XLM_DECIMALS : (decimals ?? MAX_XLM_DECIMALS)
+
+  if (!Number.isFinite(value)) {
+    return isXlm ? 'Enter a valid XLM threshold' : 'Enter a valid token threshold'
+  }
   if (value <= 0) return 'Threshold must be greater than 0'
-  if (value > MAX_XLM_THRESHOLD) {
+  if (isXlm && value > MAX_XLM_THRESHOLD) {
     return `Threshold cannot exceed ${MAX_XLM_THRESHOLD.toLocaleString('en-US')} XLM`
   }
-  if (Number(value.toFixed(MAX_XLM_DECIMALS)) !== value) {
-    return `Threshold supports at most ${MAX_XLM_DECIMALS} decimal places`
+  if (Number(value.toFixed(maxDecimals)) !== value) {
+    return `Threshold supports at most ${maxDecimals} decimal places`
   }
   return null
 }

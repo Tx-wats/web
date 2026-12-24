@@ -49,6 +49,38 @@ export const LAST_CREATED_CONTRACT_KEY = 'txwatch_last_created_contract'
 export const DUPLICATE_CONTRACT_KEY = 'txwatch_duplicate_contract'
 
 /**
+ * Prefix for quarantined copies of storage values that could not be parsed or
+ * validated. Quarantine entries are named
+ * `txwatch_corrupt_<key>_<timestamp>` so they can be discovered by backup and
+ * "reset app data" flows.
+ */
+export const CORRUPT_KEY_PREFIX = 'txwatch_corrupt_'
+
+/**
+ * Builds the quarantine storage key for a corrupt value.
+ *
+ * @param key The original storage key whose value was corrupt.
+ * @param timestamp Epoch milliseconds (or any unique suffix) identifying the copy.
+ * @returns The quarantine key, e.g. `txwatch_corrupt_txwatch_contracts_1700000000000`.
+ */
+export function corruptKey(key: string, timestamp: number | string): string {
+  return `${CORRUPT_KEY_PREFIX}${key}_${timestamp}`
+}
+
+/**
+ * Returns true when the given storage key is a quarantine entry created by
+ * {@link corruptKey}.
+ */
+export function isCorruptKey(key: string): boolean {
+  return key.startsWith(CORRUPT_KEY_PREFIX)
+}
+ * Per-contract/network alert read state (last seen timestamp).
+ *
+ * Migrated from the legacy colon-prefixed key `txwatch:read_alerts`.
+ */
+export const READ_ALERTS_KEY = 'txwatch_read_alerts'
+
+/**
  * Previous webhook signing secret, kept during the rotation grace period so
  * deliveries can be signed with both the old and new secrets.
  */
@@ -79,9 +111,43 @@ export const TXWATCH_KEYS = Object.freeze([
   STORAGE_VERSION_KEY,
   LAST_CREATED_CONTRACT_KEY,
   DUPLICATE_CONTRACT_KEY,
+  READ_ALERTS_KEY,
   WEBHOOK_SECRET_PREVIOUS_KEY,
   WEBHOOK_SECRET_PREVIOUS_EXPIRES_AT_KEY,
 ] as const)
+
+/**
+ * Lists every quarantine entry currently present in storage.
+ *
+ * Quarantine keys are dynamic (they embed a timestamp), so they cannot be
+ * enumerated in {@link TXWATCH_KEYS}. Backup/export and "reset app data" flows
+ * should combine this with {@link TXWATCH_KEYS} to cover all managed keys.
+ *
+ * @returns The quarantine keys found in storage, or an empty list when storage
+ * is unavailable.
+ */
+export function listCorruptKeys(): string[] {
+  const keys: string[] = []
+
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return keys
+  }
+
+  const storage = window.localStorage
+
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i)
+      if (key !== null && isCorruptKey(key)) {
+        keys.push(key)
+      }
+    }
+  } catch {
+    // Storage may be unavailable (e.g. privacy mode); return what we have.
+  }
+
+  return keys
+}
 
 /**
  * Mapping of legacy storage keys to their current equivalents.
@@ -91,6 +157,7 @@ export const TXWATCH_KEYS = Object.freeze([
  */
 const LEGACY_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'txwatch:notifications-enabled': NOTIFICATIONS_KEY,
+  'txwatch:read_alerts': READ_ALERTS_KEY,
   freighter_public_key: FREIGHTER_PUBLIC_KEY,
 })
 
