@@ -312,6 +312,33 @@ export default function AlertActivityChart(props: AlertActivityChartProps) {
             Rule Type
           </button>
         </div>
+      {/* Group By Toggle Button */}
+      <div className="flex items-center justify-end gap-2 text-xs">
+        <span className="text-zinc-500">Group by:</span>
+        <button
+          type="button"
+          aria-pressed={groupBy === 'network'}
+          onClick={() => setGroupBy('network')}
+          className={`px-2.5 py-1 rounded-md transition-colors ${
+            groupBy === 'network'
+              ? 'bg-zinc-800 text-zinc-100 font-medium'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          Network
+        </button>
+        <button
+          type="button"
+          aria-pressed={groupBy === 'ruleType'}
+          onClick={() => setGroupBy('ruleType')}
+          className={`px-2.5 py-1 rounded-md transition-colors ${
+            groupBy === 'ruleType'
+              ? 'bg-zinc-800 text-zinc-100 font-medium'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          Rule Type
+        </button>
       </div>
 
       <ActivityChartSection

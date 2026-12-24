@@ -80,3 +80,52 @@ describe('getClientIp', () => {
     )
   })
 })
+
+describe('getClientIp without a socket address (next start)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('does not collapse distinct requests into one "unknown" bucket', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const a = getClientIp(headers(), undefined, 0)
+    const b = getClientIp(headers(), undefined, 0)
+    expect(a).not.toBe('unknown')
+    expect(b).not.toBe('unknown')
+    expect(a).not.toBe(b)
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it('still ignores X-Forwarded-For when no hops are trusted', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const a = getClientIp(headers('198.51.100.1'), undefined, 0)
+    const b = getClientIp(headers('198.51.100.1'), undefined, 0)
+    expect(a).not.toBe('198.51.100.1')
+    expect(a).not.toBe(b)
+  })
+
+  it('logs a warning only once when no address is available', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    getClientIp(headers(), undefined, 0)
+    getClientIp(headers(), undefined, 0)
+    getClientIp(headers(), undefined, 0)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not warn when a socket address is present', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    getClientIp(headers(), SOCKET, 0)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('keeps trusted-proxy-hop behaviour unchanged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(getClientIp(headers('6.6.6.6, 198.51.100.4'), undefined, 1)).toBe(
+      '198.51.100.4'
+    )
+    expect(getClientIp(headers('6.6.6.6, 198.51.100.4'), SOCKET, 1)).toBe(
+      '198.51.100.4'
+    )
+    expect(warn).not.toHaveBeenCalled()
+  })
+})

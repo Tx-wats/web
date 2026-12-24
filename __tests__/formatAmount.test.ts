@@ -35,6 +35,44 @@ describe('validateThreshold', () => {
   ])('accepts %j', (raw, value) => {
     expect(validateThreshold(raw)).toEqual({ ok: true, value });
   });
+
+  it('validates 0-decimal tokens', () => {
+    expect(validateThreshold('100', 'NFT', 0)).toEqual({ ok: true, value: 100 });
+    expect(validateThreshold('100000000000', 'NFT', 0)).toEqual({
+      ok: true,
+      value: 100_000_000_000,
+    });
+    const bad = validateThreshold('1.5', 'NFT', 0);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toMatch(/at most 0 decimal places/);
+    const empty = validateThreshold('', 'NFT', 0);
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.error).toMatch(/valid token threshold/);
+  });
+
+  it('validates 7-decimal tokens without XLM supply cap', () => {
+    expect(validateThreshold('0.0000001', 'USDC', 7)).toEqual({
+      ok: true,
+      value: 0.0000001,
+    });
+    expect(validateThreshold('100000000000', 'USDC', 7)).toEqual({
+      ok: true,
+      value: 100_000_000_000,
+    });
+    const bad = validateThreshold('0.00000001', 'USDC', 7);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toMatch(/at most 7 decimal places/);
+  });
+
+  it('validates 18-decimal tokens', () => {
+    expect(validateThreshold('0.000000000000000001', 'WETH', 18)).toEqual({
+      ok: true,
+      value: 1e-18,
+    });
+    const bad = validateThreshold('0.0000000000000000001', 'WETH', 18);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toMatch(/at most 18 decimal places/);
+  });
 });
 
 describe('formatAmount', () => {
@@ -68,6 +106,16 @@ describe('formatAmount', () => {
 
   it('accepts numeric input', () => {
     expect(formatAmount(2.5, 'XLM')).toBe('2.5000000 XLM');
+  });
+
+  it('groups thousands by default for display', () => {
+    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900,719,925.4740993 XLM');
+  });
+
+  it('supports ungrouped machine output via grouping option', () => {
+    expect(formatAmount('9007199254740993', 'XLM', true, { grouping: false })).toBe(
+      '900719925.4740993 XLM',
+    );
   });
 });
 
@@ -104,11 +152,13 @@ describe('formatAmountCompact', () => {
 
 describe('formatAmount i128 / BigInt-safe', () => {
   it('formats bigint stroops above MAX_SAFE_INTEGER exactly', () => {
-    expect(formatAmount(12345678901234567890123n, 'XLM', true)).toBe('1234567890123456.7890123 XLM');
+    expect(formatAmount(12345678901234567890123n, 'XLM', true)).toBe(
+      '1,234,567,890,123,456.7890123 XLM',
+    );
   });
 
   it('formats string stroops above MAX_SAFE_INTEGER exactly', () => {
-    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900719925.4740993 XLM');
+    expect(formatAmount('9007199254740993', 'XLM', true)).toBe('900,719,925.4740993 XLM');
   });
 
   it('supports arbitrary token decimals', () => {

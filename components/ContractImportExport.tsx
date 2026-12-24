@@ -1,7 +1,17 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getContracts, exportAllStorageData, rekeyAlerts } from '@/lib/storage'
+import {
+  getContracts,
+  exportAllStorageData,
+  rekeyAlerts,
+  getAlerts,
+  saveAlerts,
+  getSettings,
+  saveSettings,
+} from '@/lib/storage'
+import { syncSaveContract, syncDeleteContract } from '@/lib/contractSync'
+import { getContracts, exportAllStorageData } from '@/lib/storage'
 import { syncSaveContract, syncDeleteContract } from '@/lib/sync'
 import {
   buildBackup,
@@ -21,6 +31,39 @@ function contractKey(c: { contract_id: string; network: string }) {
   return `${c.contract_id}::${c.network}`
 }
 
+function gatherAlerts() {
+  return getAlerts()
+}
+
+function gatherSettings() {
+  return getSettings()
+}
+
+function applyAlerts(alerts: unknown) {
+  if (Array.isArray(alerts)) saveAlerts(alerts)
+}
+
+function applySettings(settings: unknown) {
+  if (settings && typeof settings === 'object') saveSettings(settings)
+export function downloadBackup() {
+  const contracts = getContracts()
+  const payload = buildBackup(
+    contracts,
+    gatherAlerts(),
+    gatherSettings(),
+    exportAllStorageData()
+  )
+  const json = JSON.stringify(payload, null, 2)
+  const url = URL.createObjectURL(
+    new Blob([json], { type: 'application/json' })
+  )
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 export default function ContractImportExport() {
   const [parsed, setParsed] = useState<ImportParseResult | null>(null)
   const [mode, setMode] = useState<ImportMode>('merge')
@@ -38,14 +81,21 @@ export default function ContractImportExport() {
   }, [parsed])
 
   function handleExport() {
+    if (exportMode === 'everything') {
+      downloadBackup()
+      return
+    }
     const contracts = getContracts()
+    const payload = buildSnapshot(contracts, { includeSecrets })
     const payload =
       exportMode === 'everything'
+        ? buildBackup(contracts, gatherAlerts(), gatherSettings())
         ? buildBackup(
             contracts,
             gatherAlerts(),
             gatherSettings(),
-            exportAllStorageData()
+            exportAllStorageData(),
+            { includeSecrets }
           )
         : buildSnapshot(contracts, { includeSecrets })
     const json = JSON.stringify(payload, null, 2)
@@ -54,10 +104,7 @@ export default function ContractImportExport() {
     )
     const a = document.createElement('a')
     a.href = url
-    a.download =
-      exportMode === 'everything'
-        ? `txwatch-backup-${new Date().toISOString().slice(0, 10)}.json`
-        : `txwatch-contracts-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `txwatch-contracts-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 0)
   }
@@ -99,30 +146,21 @@ export default function ContractImportExport() {
     setFailures([])
     const errors: string[] = []
     try {
-      // Replace: re-key alerts for contracts matched by (contract_id, network)
-      // instead of letting deleteContract cascade-delete them.
+      // Replace: alerts are keyed by on-chain contract_id, so when an
+      // imported contract matches an existing (contract_id, network) we must
+      // not delete the old contract's alerts — the history is still valid.
       const existing = getContracts()
       const existingIds = new Set(existing.map((c) => c.id))
+      const importedKeys = new Set(plan.toSave.map(contractKey))
       const toDelete = plan.toDeleteIds.filter(
         (id) => !plan.toSave.some((c) => c.id === id)
       )
 
       for (const id of toDelete) {
         const old = existing.find((c) => c.id === id)
-        const replacement = old
-          ? plan.toSave.find((c) => contractKey(c) === contractKey(old))
-          : undefined
-        if (old && replacement) {
-          try {
-            rekeyAlerts(old.id, replacement.id)
-          } catch (err) {
-            errors.push(
-              `Alerts for ${old.contract_id}: ${err instanceof Error ? err.message : 're-key failed'}`
-            )
-          }
-        }
+        const preserved = old ? importedKeys.has(contractKey(old)) : false
         try {
-          await syncDeleteContract(id)
+          await syncDeleteContract(id, { preserveAlerts: preserved })
         } catch (err) {
           errors.push(
             `Delete ${old?.contract_id ?? id}: ${err instanceof Error ? err.message : 'sync failed'}`
@@ -220,10 +258,12 @@ export default function ContractImportExport() {
             {parsed.alerts !== undefined &&
               ` ${parsed.alerts.length} alert(s) to restore, ${parsed.skippedAlerts ?? 0} skipped.`}
           </p>
-          <p className="text-amber-400">
-            Imported contracts do not include webhook signing secrets. Re-enter
-            them for each contract after importing.
-          </p>
+          {parsed.contracts.some((c) => !c.webhook_secret) && (
+            <p className="text-amber-400">
+              Imported contracts do not include webhook signing secrets. Re-enter
+              them for each contract after importing.
+            </p>
+          )}
           {plan.toSave.length > 0 && (
             <div>
               <p className="text-zinc-400">To add / overwrite:</p>
@@ -252,28 +292,66 @@ export default function ContractImportExport() {
             </div>
           )}
           {parsed.errors.length > 0 && (
-            <ul className="text-red-400 list-disc pl-5">
-              {parsed.errors.map((er) => (
-                <li key={er.index}>
-                  Entry {er.index + 1}: {er.message}
-                </li>
-              ))}
-            </ul>
+            <div>
+              <p className="text-zinc-400">Invalid entries:</p>
+              <ul className="list-disc pl-5 text-red-400">
+                {parsed.errors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
           )}
-          <label className="block">
-            Mode{' '}
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as ImportMode)}
-              className="bg-zinc-900"
-            >
-              <option value="merge">Merge with existing</option>
-              <option value="replace">Replace all existing</option>
-            </select>
-          </label>
-          {mode === 'merge' && (
-            <label className="block">
-              Duplicates{' '}
+          <div className="flex items-center gap-3">
+            <label className="text-zinc-400">
+              Mode
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ImportMode)}
+                className="block bg-zinc-900"
+              >
+                <option value="merge">Merge</option>
+                <option value="replace">Replace</option>
+              </select>
+            </label>
+            <label className="text-zinc-400">
+              Duplicates
               <select
                 value={dupes}
-                onChange={(e) => setDupes(e.target.value as DuplicateStrategy
+                onChange={(e) => setDupes(e.target.value as DuplicateStrategy)}
+                className="block bg-zinc-900"
+              >
+                <option value="skip">Skip</option>
+                <option value="overwrite">Overwrite</option>
+              </select>
+            </label>
+          </div>
+          {confirmReplace && (
+            <p className="text-red-400">
+              Replace mode will delete contracts not present in the file. Click
+              Import again to confirm.
+            </p>
+          )}
+          <button
+            onClick={handleApply}
+            disabled={applying}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-sm disabled:opacity-50"
+          >
+            {applying ? 'Importing…' : 'Import'}
+          </button>
+        </div>
+      )}
+
+      {message && <p className="text-sm text-zinc-300">{message}</p>}
+      {failures.length > 0 && (
+        <ul className="list-disc pl-5 text-sm text-red-400">
+          {failures.map((f, i) => (
+            <li key={i}>{f}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+                  co
+
+/* … truncated 1208 chars — edit only what you need near the top … */

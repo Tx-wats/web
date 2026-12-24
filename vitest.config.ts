@@ -10,6 +10,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
+    // #349: Playwright specs under e2e/ must not be collected by Vitest.
+    exclude: ['e2e/**', 'node_modules/**'],
     // #122: Coverage configuration
     coverage: {
       provider: 'v8',

@@ -27,7 +27,8 @@ export const TEST_DELIVERY_HEADER_ALLOWLIST: readonly string[] = [
 ]
 
 const TOKEN_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
+/** Visible ASCII (0x21-0x7E) and space (0x20); everything else is rejected. */
+const INVALID_VALUE_CHARACTER = /[^\u0020-\u007e]/
 
 /**
  * Hop-by-hop headers (RFC 9110 section 7.6.1), plus headers the delivery sets
@@ -56,12 +57,25 @@ export function isValidWebhookHeaderName(name: string): boolean {
   )
 }
 
-/** True for a non-empty value within the length limit with no control characters. */
+/**
+ * Returns the first character in a header value that HTTP does not allow
+ * (anything other than visible ASCII and space), or `null` when every
+ * character is allowed. Used to name the offending character in error messages.
+ */
+export function findInvalidWebhookHeaderValueChar(value: string): string | null {
+  const match = INVALID_VALUE_CHARACTER.exec(value)
+  return match ? match[0] : null
+}
+
+/**
+ * True for a non-empty value within the length limit that contains only
+ * visible ASCII characters and spaces.
+ */
 export function isValidWebhookHeaderValue(value: string): boolean {
   return (
     value.trim().length > 0 &&
     value.trim().length <= WEBHOOK_HEADER_VALUE_MAX_LENGTH &&
-    !CONTROL_CHARACTERS.test(value)
+    findInvalidWebhookHeaderValueChar(value) === null
   )
 }
 
